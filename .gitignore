@@ -1,0 +1,12 @@
+/build*/
+/dist/
+Alder-Beck-handoff.zip
+*.apk
+*.idsig
+*.keystore
+*.zip
+*.tar.gz
+__pycache__/
+*.pyc
+.DS_Store
+*.swp

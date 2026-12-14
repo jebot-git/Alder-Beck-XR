@@ -1,0 +1,493 @@
+{
+  "version": 1,
+  "units": "metres",
+  "facing": "-Z",
+  "up": "+Y",
+  "eyeHeightM": 1.66,
+  "xrJointOrder": [
+    "Palm",
+    "Wrist",
+    "ThumbMetacarpal",
+    "ThumbProximal",
+    "ThumbDistal",
+    "ThumbTip",
+    "IndexMetacarpal",
+    "IndexProximal",
+    "IndexIntermediate",
+    "IndexDistal",
+    "IndexTip",
+    "MiddleMetacarpal",
+    "MiddleProximal",
+    "MiddleIntermediate",
+    "MiddleDistal",
+    "MiddleTip",
+    "RingMetacarpal",
+    "RingProximal",
+    "RingIntermediate",
+    "RingDistal",
+    "RingTip",
+    "LittleMetacarpal",
+    "LittleProximal",
+    "LittleIntermediate",
+    "LittleDistal",
+    "LittleTip"
+  ],
+  "joints": {
+    "Root": {
+      "parent": null,
+      "position": [
+        0,
+        0,
+        0
+      ]
+    },
+    "UpperArm.L": {
+      "parent": "Root",
+      "position": [
+        -0.2,
+        1.45,
+        0
+      ]
+    },
+    "Forearm.L": {
+      "parent": "UpperArm.L",
+      "position": [
+        -0.37,
+        1.225,
+        -0.045
+      ]
+    },
+    "Wrist.L": {
+      "parent": "Forearm.L",
+      "position": [
+        -0.51,
+        1.05,
+        -0.17
+      ]
+    },
+    "Palm.L": {
+      "parent": "Wrist.L",
+      "position": [
+        -0.51,
+        1.05,
+        -0.217
+      ]
+    },
+    "ThumbMetacarpal.L": {
+      "parent": "Palm.L",
+      "position": [
+        -0.49,
+        1.047,
+        -0.188
+      ]
+    },
+    "ThumbProximal.L": {
+      "parent": "ThumbMetacarpal.L",
+      "position": [
+        -0.46954,
+        1.04111,
+        -0.21063
+      ]
+    },
+    "ThumbDistal.L": {
+      "parent": "ThumbProximal.L",
+      "position": [
+        -0.45172,
+        1.03598,
+        -0.23034
+      ]
+    },
+    "ThumbTip.L": {
+      "parent": "ThumbDistal.L",
+      "position": [
+        -0.4372,
+        1.0318,
+        -0.2464
+      ]
+    },
+    "IndexMetacarpal.L": {
+      "parent": "Palm.L",
+      "position": [
+        -0.493,
+        1.05,
+        -0.18
+      ]
+    },
+    "IndexProximal.L": {
+      "parent": "IndexMetacarpal.L",
+      "position": [
+        -0.48679,
+        1.05,
+        -0.24872
+      ]
+    },
+    "IndexIntermediate.L": {
+      "parent": "IndexProximal.L",
+      "position": [
+        -0.48328,
+        1.05,
+        -0.28757
+      ]
+    },
+    "IndexDistal.L": {
+      "parent": "IndexIntermediate.L",
+      "position": [
+        -0.4813,
+        1.05,
+        -0.30948
+      ]
+    },
+    "IndexTip.L": {
+      "parent": "IndexDistal.L",
+      "position": [
+        -0.47959,
+        1.05,
+        -0.3284
+      ]
+    },
+    "MiddleMetacarpal.L": {
+      "parent": "Palm.L",
+      "position": [
+        -0.51,
+        1.05,
+        -0.184
+      ]
+    },
+    "MiddleProximal.L": {
+      "parent": "MiddleMetacarpal.L",
+      "position": [
+        -0.51,
+        1.05,
+        -0.25
+      ]
+    },
+    "MiddleIntermediate.L": {
+      "parent": "MiddleProximal.L",
+      "position": [
+        -0.51,
+        1.05,
+        -0.294
+      ]
+    },
+    "MiddleDistal.L": {
+      "parent": "MiddleIntermediate.L",
+      "position": [
+        -0.51,
+        1.05,
+        -0.319
+      ]
+    },
+    "MiddleTip.L": {
+      "parent": "MiddleDistal.L",
+      "position": [
+        -0.51,
+        1.05,
+        -0.339
+      ]
+    },
+    "RingMetacarpal.L": {
+      "parent": "Palm.L",
+      "position": [
+        -0.524,
+        1.049,
+        -0.185
+      ]
+    },
+    "RingProximal.L": {
+      "parent": "RingMetacarpal.L",
+      "position": [
+        -0.52705,
+        1.04851,
+        -0.24594
+      ]
+    },
+    "RingIntermediate.L": {
+      "parent": "RingProximal.L",
+      "position": [
+        -0.52905,
+        1.04819,
+        -0.2859
+      ]
+    },
+    "RingDistal.L": {
+      "parent": "RingIntermediate.L",
+      "position": [
+        -0.53015,
+        1.04802,
+        -0.30788
+      ]
+    },
+    "RingTip.L": {
+      "parent": "RingDistal.L",
+      "position": [
+        -0.5311,
+        1.04786,
+        -0.32686
+      ]
+    },
+    "LittleMetacarpal.L": {
+      "parent": "Palm.L",
+      "position": [
+        -0.537,
+        1.047,
+        -0.184
+      ]
+    },
+    "LittleProximal.L": {
+      "parent": "LittleMetacarpal.L",
+      "position": [
+        -0.54495,
+        1.04636,
+        -0.23636
+      ]
+    },
+    "LittleIntermediate.L": {
+      "parent": "LittleProximal.L",
+      "position": [
+        -0.54945,
+        1.046,
+        -0.266
+      ]
+    },
+    "LittleDistal.L": {
+      "parent": "LittleIntermediate.L",
+      "position": [
+        -0.55215,
+        1.04579,
+        -0.28379
+      ]
+    },
+    "LittleTip.L": {
+      "parent": "LittleDistal.L",
+      "position": [
+        -0.5544,
+        1.04561,
+        -0.29861
+      ]
+    },
+    "UpperArm.R": {
+      "parent": "Root",
+      "position": [
+        0.2,
+        1.45,
+        0
+      ]
+    },
+    "Forearm.R": {
+      "parent": "UpperArm.R",
+      "position": [
+        0.37,
+        1.225,
+        -0.045
+      ]
+    },
+    "Wrist.R": {
+      "parent": "Forearm.R",
+      "position": [
+        0.51,
+        1.05,
+        -0.17
+      ]
+    },
+    "Palm.R": {
+      "parent": "Wrist.R",
+      "position": [
+        0.51,
+        1.05,
+        -0.217
+      ]
+    },
+    "ThumbMetacarpal.R": {
+      "parent": "Palm.R",
+      "position": [
+        0.49,
+        1.047,
+        -0.188
+      ]
+    },
+    "ThumbProximal.R": {
+      "parent": "ThumbMetacarpal.R",
+      "position": [
+        0.46954,
+        1.04111,
+        -0.21063
+      ]
+    },
+    "ThumbDistal.R": {
+      "parent": "ThumbProximal.R",
+      "position": [
+        0.45172,
+        1.03598,
+        -0.23034
+      ]
+    },
+    "ThumbTip.R": {
+      "parent": "ThumbDistal.R",
+      "position": [
+        0.4372,
+        1.0318,
+        -0.2464
+      ]
+    },
+    "IndexMetacarpal.R": {
+      "parent": "Palm.R",
+      "position": [
+        0.493,
+        1.05,
+        -0.18
+      ]
+    },
+    "IndexProximal.R": {
+      "parent": "IndexMetacarpal.R",
+      "position": [
+        0.48679,
+        1.05,
+        -0.24872
+      ]
+    },
+    "IndexIntermediate.R": {
+      "parent": "IndexProximal.R",
+      "position": [
+        0.48328,
+        1.05,
+        -0.28757
+      ]
+    },
+    "IndexDistal.R": {
+      "parent": "IndexIntermediate.R",
+      "position": [
+        0.4813,
+        1.05,
+        -0.30948
+      ]
+    },
+    "IndexTip.R": {
+      "parent": "IndexDistal.R",
+      "position": [
+        0.47959,
+        1.05,
+        -0.3284
+      ]
+    },
+    "MiddleMetacarpal.R": {
+      "parent": "Palm.R",
+      "position": [
+        0.51,
+        1.05,
+        -0.184
+      ]
+    },
+    "MiddleProximal.R": {
+      "parent": "MiddleMetacarpal.R",
+      "position": [
+        0.51,
+        1.05,
+        -0.25
+      ]
+    },
+    "MiddleIntermediate.R": {
+      "parent": "MiddleProximal.R",
+      "position": [
+        0.51,
+        1.05,
+        -0.294
+      ]
+    },
+    "MiddleDistal.R": {
+      "parent": "MiddleIntermediate.R",
+      "position": [
+        0.51,
+        1.05,
+        -0.319
+      ]
+    },
+    "MiddleTip.R": {
+      "parent": "MiddleDistal.R",
+      "position": [
+        0.51,
+        1.05,
+        -0.339
+      ]
+    },
+    "RingMetacarpal.R": {
+      "parent": "Palm.R",
+      "position": [
+        0.524,
+        1.049,
+        -0.185
+      ]
+    },
+    "RingProximal.R": {
+      "parent": "RingMetacarpal.R",
+      "position": [
+        0.52705,
+        1.04851,
+        -0.24594
+      ]
+    },
+    "RingIntermediate.R": {
+      "parent": "RingProximal.R",
+      "position": [
+        0.52905,
+        1.04819,
+        -0.2859
+      ]
+    },
+    "RingDistal.R": {
+      "parent": "RingIntermediate.R",
+      "position": [
+        0.53015,
+        1.04802,
+        -0.30788
+      ]
+    },
+    "RingTip.R": {
+      "parent": "RingDistal.R",
+      "position": [
+        0.5311,
+        1.04786,
+        -0.32686
+      ]
+    },
+    "LittleMetacarpal.R": {
+      "parent": "Palm.R",
+      "position": [
+        0.537,
+        1.047,
+        -0.184
+      ]
+    },
+    "LittleProximal.R": {
+      "parent": "LittleMetacarpal.R",
+      "position": [
+        0.54495,
+        1.04636,
+        -0.23636
+      ]
+    },
+    "LittleIntermediate.R": {
+      "parent": "LittleProximal.R",
+      "position": [
+        0.54945,
+        1.046,
+        -0.266
+      ]
+    },
+    "LittleDistal.R": {
+      "parent": "LittleIntermediate.R",
+      "position": [
+        0.55215,
+        1.04579,
+        -0.28379
+      ]
+    },
+    "LittleTip.R": {
+      "parent": "LittleDistal.R",
+      "position": [
+        0.5544,
+        1.04561,
+        -0.29861
+      ]
+    }
+  }
+}

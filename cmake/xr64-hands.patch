@@ -1,0 +1,183 @@
+--- a/xr.hpp
++++ b/xr.hpp
+@@ -1,4 +1,5 @@
+ #pragma once
++#include "hands.hpp"
+ #include <array>
+ #include <functional>
+ #include <memory>
+@@ -7,6 +8,8 @@
+ struct SDL_Window;
+ namespace avp {
+ struct Tracking {
++    vesper::hands::Input fingers[2]{};
++    XrHandTrackingAimStateFB gesture[2]{};
+     XrPosef hands[2]{}, grips[2]{};
+     bool valid[2]{}, gripValid[2]{}, headValid = false;
+     bool squeezeHeld[2]{};
+@@ -51,6 +54,7 @@
+     void recenter();
+     bool resetHeight();
+     std::string description() const;
+     void haptic(float amplitude = .15f, int milliseconds = 20);
++    void hapticHand(int hand, float amplitude = .15f, int milliseconds = 20);
+ };
+ } // namespace avp
+--- a/xr_hand_input.hpp
++++ b/xr_hand_input.hpp
+@@ -22,7 +22,7 @@
+     void startSession(XrSession session,XrSystemId system,bool extEnabled,bool dataSourceEnabled=false);
+     void stopSession();
+     // Call after xrSyncActions, in the same base space and predicted time as HMD.
+-    Input sample(Side side,XrSpace base,XrTime predictedTime) const;
++    Input sample(Side side,XrSpace base,XrTime predictedTime, XrHandTrackingAimStateFB* aim=nullptr) const;
+     bool navigationMarkActive(bool& down) const;
+ private:
+     void destroyActions();
+--- a/xr_hand_input.cpp
++++ b/xr_hand_input.cpp
+@@ -131,7 +131,7 @@
+     down=value.currentState;return true;
+ }
+ 
+-Input XrHandInput::sample(Side side,XrSpace base,XrTime time) const {
++Input XrHandInput::sample(Side side,XrSpace base,XrTime time,XrHandTrackingAimStateFB* aim) const {
+     Input out;
+     if (!session_) return out;
+     const int h=int(side);
+@@ -169,7 +169,14 @@
+         std::array<XrHandJointLocationEXT,XrJoints> joints{};
+         XrHandJointLocationsEXT located{}; located.type=XR_TYPE_HAND_JOINT_LOCATIONS_EXT;
+         XrHandTrackingDataSourceStateEXT source{XR_TYPE_HAND_TRACKING_DATA_SOURCE_STATE_EXT};
+-        if(reportsSource_)located.next=&source;
++        if(aim) {
++            aim->type=XR_TYPE_HAND_TRACKING_AIM_STATE_FB;
++            located.next=aim;
++        }
++        if(reportsSource_) {
++            source.next=located.next;
++            located.next=&source;
++        }
+         located.jointCount=XrJoints; located.jointLocations=joints.data();
+         XrHandJointsLocateInfoEXT query{}; query.type=XR_TYPE_HAND_JOINTS_LOCATE_INFO_EXT;
+         query.baseSpace=base; query.time=time;
+--- a/xr.cpp
++++ b/xr.cpp
+@@ -1,4 +1,5 @@
+ #include "xr.hpp"
++#include "xr_hand_input.hpp"
+ #include "hud_pose.hpp"
+ #include "graphics.hpp"
+ #include <SDL.h>
+@@ -66,6 +67,8 @@
+     XRFrameTiming timing;
+     XrTime displayTime = 0;
+     std::array<XrView, 2> views{{{XR_TYPE_VIEW}, {XR_TYPE_VIEW}}};
++    std::unique_ptr<vesper::hands::XrHandInput> handInput;
++    bool optical=false, sources=false, gestures=false;
+     bool touchPro = false;
+     XrActionSet actions = XR_NULL_HANDLE;
+     XrAction pose = XR_NULL_HANDLE, trigger = XR_NULL_HANDLE, stick = XR_NULL_HANDLE,
+@@ -78,6 +81,7 @@
+     XrSpace handSpaces[2]{};
+     XrSpace gripSpaces[2]{};
+     ~Impl() {
++        handInput.reset();
+         if (instance)
+             std::cerr << "OpenXR frames=" << frames << " stereo_frames=" << stereoFrames << '\n';
+         if (fbo)
+@@ -140,11 +144,25 @@
+     });
+     if (x.touchPro)
+         extensions.push_back("XR_FB_touch_controller_pro");
++    vesper::hands::XrHandInput::appendExtensions(extensions);
++    auto enabled=[&](const char* name) {
++        return std::any_of(extensions.begin(),extensions.end(),[&](const char* ext) {
++            return std::strcmp(ext,name)==0;
++        });
++    };
++    x.optical=enabled(XR_EXT_HAND_TRACKING_EXTENSION_NAME);
++    x.sources=enabled(XR_EXT_HAND_TRACKING_DATA_SOURCE_EXTENSION_NAME);
++    for(const auto& ext:available) {
++        if(x.optical && std::strcmp(ext.extensionName,XR_FB_HAND_TRACKING_AIM_EXTENSION_NAME)==0) {
++            x.gestures=true;
++            extensions.push_back(XR_FB_HAND_TRACKING_AIM_EXTENSION_NAME);
++        }
++    }
+     XrInstanceCreateInfo ci{XR_TYPE_INSTANCE_CREATE_INFO};
+ #ifdef __ANDROID__
+     ci.next = &graphics.instance;
+ #endif
+-    std::strcpy(ci.applicationInfo.applicationName, x.rpgControls ? "Mecha Hack XR" : "Iron Soldier XR Foundation");
++    std::strcpy(ci.applicationInfo.applicationName, "Alder Beck");
+     ci.applicationInfo.apiVersion = XR_MAKE_VERSION(1, 0, 0);
+     ci.enabledExtensionCount = extensions.size();
+     ci.enabledExtensionNames = extensions.data();
+@@ -258,6 +276,7 @@
+     std::strcpy(set.actionSetName, "gameplay");
+     std::strcpy(set.localizedActionSetName, "Gameplay");
+     XR_CHECK(xrCreateActionSet(x.instance, &set, &x.actions));
++    x.handInput=std::make_unique<vesper::hands::XrHandInput>(x.instance,x.actions);
+     auto action = [&](XrAction &out, const char *name, XrActionType type) {
+         XrActionCreateInfo info{XR_TYPE_ACTION_CREATE_INFO};
+         info.actionType = type;
+@@ -361,6 +380,8 @@
+             bind(x.facePrimary, index ? "/user/hand/left/input/a/click" : "/user/hand/left/input/x/click");
+             bind(x.faceSecondary, index ? "/user/hand/left/input/b/click" : "/user/hand/left/input/y/click");
+         }
++        if(std::strstr(profile,"touch_controller"))
++            x.handInput->appendTouchBindings(bindings);
+         XrInteractionProfileSuggestedBinding info{XR_TYPE_INTERACTION_PROFILE_SUGGESTED_BINDING};
+         info.interactionProfile = path(profile);
+         info.countSuggestedBindings = bindings.size();
+@@ -373,6 +394,7 @@
+     attach.countActionSets = 1;
+     attach.actionSets = &x.actions;
+     XR_CHECK(xrAttachSessionActionSets(x.session, &attach));
++    x.handInput->startSession(x.session,x.system,x.optical,x.sources);
+     for (int h = 0; h < 2; ++h) {
+         XrActionSpaceCreateInfo info{XR_TYPE_ACTION_SPACE_CREATE_INFO};
+         info.action = x.pose;
+@@ -393,6 +415,10 @@
+     t.recenter = t.inventory = false;
+     t.activate = t.vision = t.heal = false;
+     t.triggerHeld[0] = t.triggerHeld[1] = false;
++    for(int h=0;h<2;++h) {
++        t.fingers[h]={};
++        t.gesture[h]={};
++    }
+     t.facePrimary[0] = t.facePrimary[1] = t.faceSecondary[0] = t.faceSecondary[1] = false;
+     t.supportHeld = false;
+     t.supportAvailable = false;
+@@ -408,6 +434,8 @@
+     if (!x.isFocused || (!x.visible && !sampleHiddenInput) || !t.headValid)
+         return;
+     for (int h = 0; h < 2; ++h) {
++        t.fingers[h]=x.handInput->sample(vesper::hands::Side(h),x.space,time,
++                                        x.gestures ? &t.gesture[h] : nullptr);
+         XrActionStateGetInfo get{XR_TYPE_ACTION_STATE_GET_INFO};
+         get.subactionPath = x.handPaths[h];
+         get.action = x.pose;
+@@ -651,16 +679,20 @@
+     return p->tracking.headValid;
+ }
+ std::string XR::description() const { return p->runtime; }
+ void XR::haptic(float amplitude, int milliseconds) {
++    hapticHand(1, amplitude, milliseconds);
++}
++void XR::hapticHand(int hand, float amplitude, int milliseconds) {
+     if (!p->isFocused)
+         return;
++    int h = hand ? 1 : 0;
+     XrHapticActionInfo info{XR_TYPE_HAPTIC_ACTION_INFO};
+     info.action = p->haptic;
+-    info.subactionPath = p->handPaths[1];
++    info.subactionPath = p->handPaths[h];
+     XrHapticVibration vibration{XR_TYPE_HAPTIC_VIBRATION};
+     vibration.amplitude = std::clamp(amplitude, 0.f, 1.f);
+-    vibration.duration = milliseconds * 1000000LL;
++    vibration.duration = std::max(1, milliseconds) * 1000000LL;
+     vibration.frequency = XR_FREQUENCY_UNSPECIFIED;
+     xrApplyHapticFeedback(p->session, &info, reinterpret_cast<XrHapticBaseHeader *>(&vibration));
+ }
+ } // namespace avp
