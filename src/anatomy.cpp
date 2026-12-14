@@ -219,23 +219,73 @@ const std::vector<Volume>& speciesVolumes(int species) {
         {Organ::LimbBone, RegionAbdomen, ShapeKind::Capsule, {-0.044f, 0.020f, 0.095f}, {-0.046f, 0.090f, 0.095f}, 0.016f},
         {Organ::LimbBone, RegionAbdomen, ShapeKind::Capsule, {0.044f, 0.020f, 0.095f}, {0.046f, 0.090f, 0.095f}, 0.016f},
     };
+    static const std::vector<Volume> fox = {
+        // Calibrated to assets/animals/fox.md3 idle0 bounds:
+        // X[-0.13,+0.11], Y[0.00,0.57], Z[-0.53,+0.53] (body Z[-0.53,+0.18], brush tail Z[+0.18,+0.53])
+        // Head (Z[-0.53,-0.30], Y[0.32,0.46])
+        {Organ::Brain, RegionHead, ShapeKind::Ellipsoid, {0.f, 0.405f, -0.375f}, {0.032f, 0.030f, 0.044f}, 0.f},
+        {Organ::SkullBone, RegionHead, ShapeKind::Ellipsoid, {0.f, 0.400f, -0.385f}, {0.044f, 0.040f, 0.062f}, 0.f},
+        {Organ::Spine, RegionHead, ShapeKind::Capsule, {0.f, 0.375f, -0.330f}, {0.f, 0.335f, -0.180f}, 0.024f},
+        // Thorax (Z[-0.28,-0.02], Y[0.18,0.38])
+        {Organ::Spine, RegionThorax, ShapeKind::Capsule, {0.f, 0.335f, -0.180f}, {0.f, 0.335f, 0.120f}, 0.024f},
+        {Organ::Heart, RegionThorax, ShapeKind::Ellipsoid, {0.f, 0.250f, -0.175f}, {0.036f, 0.040f, 0.046f}, 0.f},
+        {Organ::LeftLung, RegionThorax, ShapeKind::Ellipsoid, {-0.038f, 0.285f, -0.115f}, {0.038f, 0.052f, 0.088f}, 0.f},
+        {Organ::RightLung, RegionThorax, ShapeKind::Ellipsoid, {0.038f, 0.285f, -0.115f}, {0.038f, 0.052f, 0.088f}, 0.f},
+        {Organ::ShoulderBone, RegionThorax, ShapeKind::Ellipsoid, {-0.064f, 0.270f, -0.220f}, {0.016f, 0.058f, 0.034f}, 0.f},
+        {Organ::ShoulderBone, RegionThorax, ShapeKind::Ellipsoid, {0.064f, 0.270f, -0.220f}, {0.016f, 0.058f, 0.034f}, 0.f},
+        {Organ::LimbBone, RegionThorax, ShapeKind::Capsule, {-0.056f, 0.025f, -0.245f}, {-0.056f, 0.220f, -0.235f}, 0.020f},
+        {Organ::LimbBone, RegionThorax, ShapeKind::Capsule, {0.056f, 0.025f, -0.245f}, {0.056f, 0.220f, -0.235f}, 0.020f},
+        // Abdomen (Z[-0.04,+0.18], Y[0.17,0.38])
+        {Organ::Liver, RegionAbdomen, ShapeKind::Ellipsoid, {0.020f, 0.275f, -0.015f}, {0.044f, 0.044f, 0.046f}, 0.f},
+        {Organ::Gut, RegionAbdomen, ShapeKind::Ellipsoid, {0.f, 0.255f, 0.055f}, {0.064f, 0.062f, 0.082f}, 0.f},
+        {Organ::PelvisBone, RegionAbdomen, ShapeKind::Ellipsoid, {0.f, 0.285f, 0.135f}, {0.062f, 0.050f, 0.046f}, 0.f},
+        {Organ::LimbBone, RegionAbdomen, ShapeKind::Capsule, {-0.058f, 0.025f, 0.115f}, {-0.060f, 0.235f, 0.115f}, 0.022f},
+        {Organ::LimbBone, RegionAbdomen, ShapeKind::Capsule, {0.058f, 0.025f, 0.115f}, {0.060f, 0.235f, 0.115f}, 0.022f},
+    };
+    static const std::vector<Volume> bear = {
+        // Calibrated to assets/animals/bear.md3 idle0 bounds:
+        // X[-0.39,+0.39], Y[0.00,1.215], Z[-0.98,+0.98] (~300 kg apex predator with heavy skull & shoulder shields)
+        // Head (Z[-0.98,-0.54], Y[0.75,1.21])
+        {Organ::Brain, RegionHead, ShapeKind::Ellipsoid, {0.f, 0.99f, -0.69f}, {0.072f, 0.068f, 0.095f}, 0.f},
+        {Organ::SkullBone, RegionHead, ShapeKind::Ellipsoid, {0.f, 0.96f, -0.73f}, {0.125f, 0.120f, 0.185f}, 0.f},
+        {Organ::Spine, RegionHead, ShapeKind::Capsule, {0.f, 0.94f, -0.58f}, {0.f, 0.98f, -0.26f}, 0.068f},
+        // Thorax (deep chest, thick shoulder muscle & heavy bone shield)
+        {Organ::Spine, RegionThorax, ShapeKind::Capsule, {0.f, 0.98f, -0.26f}, {0.f, 0.96f, 0.56f}, 0.070f},
+        {Organ::Heart, RegionThorax, ShapeKind::Ellipsoid, {0.f, 0.66f, -0.26f}, {0.115f, 0.125f, 0.140f}, 0.f},
+        {Organ::LeftLung, RegionThorax, ShapeKind::Ellipsoid, {-0.125f, 0.80f, -0.12f}, {0.125f, 0.175f, 0.295f}, 0.f},
+        {Organ::RightLung, RegionThorax, ShapeKind::Ellipsoid, {0.125f, 0.80f, -0.12f}, {0.125f, 0.175f, 0.295f}, 0.f},
+        {Organ::ShoulderBone, RegionThorax, ShapeKind::Ellipsoid, {-0.265f, 0.74f, -0.32f}, {0.046f, 0.215f, 0.140f}, 0.f},
+        {Organ::ShoulderBone, RegionThorax, ShapeKind::Ellipsoid, {0.265f, 0.74f, -0.32f}, {0.046f, 0.215f, 0.140f}, 0.f},
+        {Organ::LimbBone, RegionThorax, ShapeKind::Capsule, {-0.225f, 0.08f, -0.30f}, {-0.245f, 0.54f, -0.30f}, 0.074f},
+        {Organ::LimbBone, RegionThorax, ShapeKind::Capsule, {0.225f, 0.08f, -0.30f}, {0.245f, 0.54f, -0.30f}, 0.074f},
+        // Abdomen
+        {Organ::Liver, RegionAbdomen, ShapeKind::Ellipsoid, {0.070f, 0.76f, 0.24f}, {0.145f, 0.145f, 0.150f}, 0.f},
+        {Organ::Gut, RegionAbdomen, ShapeKind::Ellipsoid, {0.f, 0.70f, 0.48f}, {0.225f, 0.210f, 0.265f}, 0.f},
+        {Organ::PelvisBone, RegionAbdomen, ShapeKind::Ellipsoid, {0.f, 0.78f, 0.74f}, {0.215f, 0.170f, 0.155f}, 0.f},
+        {Organ::LimbBone, RegionAbdomen, ShapeKind::Capsule, {-0.235f, 0.08f, 0.64f}, {-0.255f, 0.58f, 0.64f}, 0.078f},
+        {Organ::LimbBone, RegionAbdomen, ShapeKind::Capsule, {0.235f, 0.08f, 0.64f}, {0.255f, 0.58f, 0.64f}, 0.078f},
+    };
     switch (species) {
         case 0: return stag;
         case 1: return doe;
         case 2: return boar;
+        case 4: return fox;
+        case 5: return bear;
         default: return rabbit;
     }
 }
 
 float tissueMultiplier(int species, Organ organ) {
-    bool small = (species == 3);
+    bool rabbit = (species == 3);
+    bool fox = (species == 4);
     bool boar = (species == 2);
+    bool bear = (species == 5);
     switch (organ) {
-        case Organ::SkullBone:    return small ? 1.4f : (boar ? 4.6f : 3.4f);
-        case Organ::ShoulderBone: return small ? 1.3f : (boar ? 4.2f : 3.0f);
-        case Organ::PelvisBone:   return small ? 1.3f : (boar ? 3.5f : 2.8f);
-        case Organ::LimbBone:     return small ? 1.2f : (boar ? 3.0f : 2.5f);
-        case Organ::Spine:        return small ? 1.3f : 2.6f;
+        case Organ::SkullBone:    return rabbit ? 1.4f : (fox ? 1.8f : (bear ? 5.4f : (boar ? 4.6f : 3.4f)));
+        case Organ::ShoulderBone: return rabbit ? 1.3f : (fox ? 1.6f : (bear ? 5.0f : (boar ? 4.2f : 3.0f)));
+        case Organ::PelvisBone:   return rabbit ? 1.3f : (fox ? 1.6f : (bear ? 4.4f : (boar ? 3.5f : 2.8f)));
+        case Organ::LimbBone:     return rabbit ? 1.2f : (fox ? 1.5f : (bear ? 3.8f : (boar ? 3.0f : 2.5f)));
+        case Organ::Spine:        return rabbit ? 1.3f : (fox ? 1.7f : (bear ? 3.5f : 2.6f));
         default:                  return 1.0f;
     }
 }
@@ -293,32 +343,35 @@ AnatomyPose fallbackAnatomyPose(int species, int state, float time) {
     AnatomyPose pose;
     pose.valid = true;
     // Rest origins per region roughly centered on each species' Head, Thorax, Abdomen.
-    static constexpr std::array<std::array<Vec3, 3>, 4> centers{{
-        {{{0, 1.22f, -0.50f}, {0, 0.78f, -0.05f}, {0, 0.76f, 0.42f}}}, // stag
-        {{{0, 1.17f, -0.48f}, {0, 0.76f, -0.02f}, {0, 0.74f, 0.40f}}}, // doe
-        {{{0, 0.54f, -0.45f}, {0, 0.50f, -0.08f}, {0, 0.50f, 0.34f}}}, // boar
-        {{{0, 0.20f, -0.09f}, {0, 0.13f, -0.01f}, {0, 0.10f, 0.08f}}}, // rabbit
+    static constexpr std::array<std::array<Vec3, 3>, 6> centers{{
+        {{{0, 1.22f, -0.50f}, {0, 0.78f, -0.05f}, {0, 0.76f, 0.42f}}}, // 0: stag
+        {{{0, 1.17f, -0.48f}, {0, 0.76f, -0.02f}, {0, 0.74f, 0.40f}}}, // 1: doe
+        {{{0, 0.54f, -0.45f}, {0, 0.50f, -0.08f}, {0, 0.50f, 0.34f}}}, // 2: boar
+        {{{0, 0.20f, -0.09f}, {0, 0.13f, -0.01f}, {0, 0.10f, 0.08f}}}, // 3: rabbit
+        {{{0, 0.40f, -0.38f}, {0, 0.28f, -0.13f}, {0, 0.27f, 0.07f}}}, // 4: fox
+        {{{0, 0.96f, -0.72f}, {0, 0.78f, -0.18f}, {0, 0.74f, 0.48f}}}, // 5: bear
     }};
-    const auto& c = centers[std::clamp(species, 0, 3)];
+    const int sp = std::clamp(species, 0, 5);
+    const auto& c = centers[sp];
     for (int r = 0; r < 3; ++r) {
         pose.rest[r].origin = c[r];
         pose.posed[r] = pose.rest[r];
     }
     // State mapping: 0=Idle,1=Walk,2=Run,3=Feed,4=Drink,5=Rest,6=Alert,7=Hurt,8=Fall
     if (state == 3 || state == 4) { // Feed / Drink: lower head toward ground
-        float drop = (species == 0) ? -0.82f : (species == 1) ? -0.78f : (species == 2) ? -0.20f : -0.05f;
-        float fwd = (species <= 1) ? -0.10f : -0.03f;
-        pose.posed[RegionHead] = translateFrame(pose.rest[RegionHead], {0, drop, fwd});
+        static constexpr float drops[6] = {-0.82f, -0.78f, -0.20f, -0.05f, -0.24f, -0.48f};
+        static constexpr float fwds[6]  = {-0.10f, -0.10f, -0.03f, -0.03f, -0.04f, -0.06f};
+        pose.posed[RegionHead] = translateFrame(pose.rest[RegionHead], {0, drops[sp], fwds[sp]});
     } else if (state == 5) { // Rest: drop body into bed
-        float drop = (species == 0) ? -0.34f : (species == 1) ? -0.32f : (species == 2) ? -0.26f : -0.04f;
+        static constexpr float drops[6] = {-0.34f, -0.32f, -0.26f, -0.04f, -0.14f, -0.28f};
         for (int r = 0; r < 3; ++r)
-            pose.posed[r] = translateFrame(pose.rest[r], {0, drop, 0});
+            pose.posed[r] = translateFrame(pose.rest[r], {0, drops[sp], 0});
     } else if (state == 8) { // Fall: roll onto side
         float u = std::clamp(time * 8.f / 7.f, 0.f, 1.f);
         float angle = 1.48f * u * u * (3.f - 2.f * u);
-        float pivotY = (species == 3) ? 0.08f : 0.32f;
+        static constexpr float pivots[6] = {0.32f, 0.32f, 0.32f, 0.08f, 0.15f, 0.44f};
         for (int r = 0; r < 3; ++r)
-            pose.posed[r] = rollFrameZ(pose.rest[r], angle, {0, pivotY, 0});
+            pose.posed[r] = rollFrameZ(pose.rest[r], angle, {0, pivots[sp], 0});
     }
     return pose;
 }
@@ -348,7 +401,8 @@ TerminalResult evaluateImpact(int species, const MeshHit& hit, const TerminalPar
 
     const AnatomyPose& pose = hit.pose.valid ? hit.pose : fallbackAnatomyPose(species, 0, 0.f);
     const auto& volumes = speciesVolumes(species);
-    const float chordM = std::clamp(hit.bodyChordM, 0.03f, species == 3 ? 0.45f : 2.1f);
+    const float maxChordM = (species == 3) ? 0.45f : (species == 4) ? 0.90f : (species == 5) ? 2.3f : 2.1f;
+    const float chordM = std::clamp(hit.bodyChordM, 0.03f, maxChordM);
 
     // Precompute ray in each region's rest space.
     std::array<Vec3, 3> rOrig{}, rDir{};
@@ -412,7 +466,7 @@ TerminalResult evaluateImpact(int species, const MeshHit& hit, const TerminalPar
         float len = rh.s1Cm - startIn;
         if (rh.organ == Organ::SkullBone) {
             // The cranium is a hollow bone shell surrounding the brain, not a solid bone block.
-            float wallCm = (species == 3) ? 0.5f : (species == 2) ? 3.0f : 1.8f;
+            float wallCm = (species == 3) ? 0.5f : (species == 4) ? 0.8f : (species == 2) ? 3.0f : (species == 5) ? 3.8f : 1.8f;
             len = std::min(rh.s1Cm - rh.s0Cm, wallCm);
             startIn = rh.s0Cm;
         } else if (len <= 0.f) {
@@ -437,12 +491,16 @@ TerminalResult evaluateImpact(int species, const MeshHit& hit, const TerminalPar
         }
 
         switch (rh.organ) {
-            case Organ::Brain:
-                if (penetrated >= (species == 3 ? 0.5f : 1.2f)) out.instantKill = true;
+            case Organ::Brain: {
+                float minBrainCm = (species == 3) ? 0.5f : (species == 4) ? 0.8f : (species == 5) ? 1.8f : 1.2f;
+                if (penetrated >= minBrainCm) out.instantKill = true;
                 break;
-            case Organ::Spine:
-                if (penetrated >= (species == 3 ? 0.5f : 1.4f)) out.instantKill = true;
+            }
+            case Organ::Spine: {
+                float minSpineCm = (species == 3) ? 0.5f : (species == 4) ? 0.9f : (species == 5) ? 2.0f : 1.4f;
+                if (penetrated >= minSpineCm) out.instantKill = true;
                 break;
+            }
             case Organ::Heart:
                 out.heartHit = true;
                 break;
@@ -465,7 +523,7 @@ TerminalResult evaluateImpact(int species, const MeshHit& hit, const TerminalPar
             case Organ::PelvisBone:
             case Organ::LimbBone:
                 out.boneHit = true;
-                if (out.impactEnergyJ >= (species == 3 ? 8.f : 180.f)) {
+                if (out.impactEnergyJ >= ((species == 3) ? 8.f : (species == 4) ? 45.f : (species == 5) ? 550.f : 180.f)) {
                     out.limbBroken = true;
                 }
                 break;
@@ -481,9 +539,9 @@ TerminalResult evaluateImpact(int species, const MeshHit& hit, const TerminalPar
     out.exited = (budget > 0.25f);
     out.penetrationUsedCm = usedCm;
 
-    // Species body mass scaling (normalized around deer = 1.0).
-    static constexpr float massScaleTable[] = {1.25f, 0.90f, 1.15f, 0.14f};
-    const float massScale = massScaleTable[std::clamp(species, 0, 3)];
+    // Species body mass scaling (normalized around deer = 1.0): Stag, Doe, Boar, Rabbit, Fox, Bear.
+    static constexpr float massScaleTable[6] = {1.25f, 0.90f, 1.15f, 0.14f, 0.24f, 2.85f};
+    const float massScale = massScaleTable[std::clamp(species, 0, 5)];
     const float eFactor = std::clamp(std::sqrt(std::max(1.f, out.impactEnergyJ) / (1150.f * massScale)), 0.16f, 1.75f);
     const float wScale = std::clamp(params.woundScale, 0.12f, 1.6f);
     const float vit = std::clamp(params.vitality, 0.f, 1.f);
@@ -566,10 +624,10 @@ TerminalResult evaluateImpact(int species, const MeshHit& hit, const TerminalPar
 }
 
 float woundStainRadius(int species, float woundScale) {
-    // Species-appropriate visual blood stain radius (fixes old 0.23m dyeing whole rabbit).
-    static constexpr float baseRadius[] = {0.11f, 0.095f, 0.095f, 0.032f};
-    float base = baseRadius[std::clamp(species, 0, 3)];
-    return std::clamp(base * std::clamp(woundScale, 0.45f, 1.45f), 0.018f, 0.15f);
+    // Species-appropriate visual blood stain radius (Stag, Doe, Boar, Rabbit, Fox, Bear).
+    static constexpr float baseRadius[6] = {0.11f, 0.095f, 0.095f, 0.032f, 0.048f, 0.135f};
+    float base = baseRadius[std::clamp(species, 0, 5)];
+    return std::clamp(base * std::clamp(woundScale, 0.45f, 1.45f), 0.018f, 0.18f);
 }
 
 const char* organName(Organ organ) {

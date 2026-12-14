@@ -40,10 +40,12 @@ def original(cache, name, url):
     temporary.replace(target)
 
 
-def excerpt(source, output, start, duration, loop=False):
-    raw = subprocess.check_output(['ffmpeg', '-v', 'error', '-i', str(source),
-                                   '-ss', str(start), '-t', str(duration), '-ac', '1',
-                                   '-ar', str(RATE), '-f', 'f32le', '-'])
+def excerpt(source, output, start, duration, loop=False, af=None):
+    cmd = ['ffmpeg', '-v', 'error', '-i', str(source), '-ss', str(start), '-t', str(duration)]
+    if af:
+        cmd += ['-af', af]
+    cmd += ['-ac', '1', '-ar', str(RATE), '-f', 'f32le', '-']
+    raw = subprocess.check_output(cmd)
     sound = np.frombuffer(raw, '<f4').copy()
     if len(sound) < RATE / 15:
         raise ValueError(f'Empty excerpt in {source}')
@@ -95,6 +97,16 @@ def main(cache):
         clips.append((f'call{i}', f'Forest Birds/Forest Birds {index}.wav', 0, 4.5, False))
     for name, source, start, duration, loop in clips:
         excerpt(cache / source, output / f'{name}.wav', start, duration, loop)
+    deer_eq = 'highpass=f=130,lowpass=f=7200,equalizer=f=480:t=q:w=1.0:g=2.0,equalizer=f=1050:t=q:w=1.2:g=1.5'
+    boar_eq = 'highpass=f=95,lowpass=f=6800,equalizer=f=310:t=q:w=1.0:g=2.5,equalizer=f=760:t=q:w=1.2:g=1.2'
+    lure_clips = [
+        ('lure_deer1', 'stag.ogg', 35.98, 1.32, deer_eq),
+        ('lure_deer2', 'stag.ogg', 33.26, 1.18, deer_eq),
+        ('lure_boar1', 'boar.mp3', 1.33, 0.96, boar_eq),
+        ('lure_boar2', 'boar.mp3', 12.45, 1.38, boar_eq),
+    ]
+    for name, source, start, duration, af in lure_clips:
+        excerpt(cache / source, output / f'{name}.wav', start, duration, False, af)
 
 
 if __name__ == '__main__':

@@ -5,9 +5,9 @@ An OpenXR VR hunting simulator built on [XR64 (`xr-engine`)](https://github.com/
 ## Features
 
 ### 3D Hunting Lodge & Customization
-- **Single-Weapon Deployment & Ammo Bench**: Choose one firearm per outing and customize your ammunition mix across 3 balanced loads up to a full weapon + 3 full reloads (`21` / `25` / `29` rounds), with live 3D ammunition piles arranged below the wall gun rack.
-- **Blind-Selection Map Table & Harvest Quests**: Pick any of 3 reserve Hunting Blinds directly on a real topographic map table, then accept one of 3 randomized harvest quests or deploy in Free Roam with smooth stereo fade transitions.
-- **Wardrobe, Achievements & Live Wall Mirror**: Customize your hunting jacket across a 16-colour sleeve palette and equip 14 low-poly MD3 glasses & hats (starter items plus unlocks from 7 persistent achievements), previewed live in a `512×512` offscreen FBO cabin mirror.
+- **Single-Weapon Deployment, Ammo Bench & Hunting Lure**: Choose one firearm per outing, customize your ammunition mix across 3 balanced loads up to a full weapon + 3 full reloads (`21` / `25` / `29` rounds) with live 3D ammo piles below the wall rack, and pick either a **Deer Call** or **Boar Call** wooden hunting lure for your right hip.
+- **Blind-Selection Map Table, Hunter Rank & Dynamic Contracts**: Track persistent **6-tier Hunter Rank progression** (`Novice` → `Tracker` → `Stalker` → `Woodsman` → `Marksman` → `Master`), pick any of 3 reserve Hunting Blinds on the topographic map table, and accept regular species-ideal contracts, higher-reward adverse-weather contracts, Master-rank apex trophy contracts, or **Free Roam** with randomized clock (`HH:MM`) and weather forecasts.
+- **Full Hunting Jacket, Wardrobe & Live Wall Mirror**: Customize your **full hunting jacket** (tailored torso + ribbed corduroy collar, bellows pockets, brass snaps, and dynamic sleeves) across a 16-colour cloth palette alongside 14 low-poly MD3 glasses & hats (starter items plus unlocks from 7 persistent achievements), previewed live in a `512×512` offscreen FBO cabin mirror.
 
 ### 100% Physical VR Firearms & Balanced Ammunition
 All three firearms are remodeled CC0 MD3s with articulated moving parts, bore-aligned zeroed iron sights, dual-hand haptics, shoulder-anchored virtual stock, spring-mass recoil, and real-sample-based mechanical foley — operated purely through physical VR interactions with zero weapon buttons:
@@ -17,11 +17,12 @@ All three firearms are remodeled CC0 MD3s with articulated moving parts, bore-al
 - **Physical Hip Belt & Behind-Shoulder Stash**: Reach to the 3-pocket waist belt for unified 3D floating ammo tooltips (`PEN | VEL | TRAIT`, target game, and per-pocket spare count). Engage the safety and release both grips to sling the firearm behind your dominant shoulder, freeing both hands; reach back and squeeze to recover it.
 
 ### Ballistics, Anatomy & Living Reserve Ecology
-- **Pose-Tracked Animal Anatomy**: 4 species (`Stag`, `Doe`, `Boar`, `Rabbit`) with vertex-anchored organ volumes (`Brain`, `Spine`, `Heart`, `Lungs`, `Liver`, `Gut`, `Bone`, `Flesh`, plus non-damaging stag `Antler`), through-body penetration, multi-wound staining, and ethical caliber scoring.
-- **2.25 km² Living Reserve**: Lush wildflower meadows, riparian creek banks, four ponds, hunting blinds, rock/slope navigation with downhill slide, and slow river crossing (with wading fire-lock). Wildlife exhibit realistic sight/hearing/downwind-scent ranges, 4 basic needs (`hunger`, `thirst`, `shelter`, `mate`), slow reserve migration, permanent post-startle relocation, spatial vocalizations, and reserve-wide tracks (`Footprint`, `Droppings`, `BrokenTwig`, `Bed`, and 4-tier `Blood`) with floating 3D track freshness inspection.
+- **Pose-Tracked Animal Anatomy**: Wild reserve species (`Stag`, `Doe`, `Boar`, `Rabbit`, `Red Fox`, plus rare Master-rank apex predator encounters) with vertex-anchored organ volumes (`Brain`, `Spine`, `Heart`, `Lungs`, `Liver`, `Gut`, `Bone`, `Flesh`, plus non-damaging stag `Antler`), through-body penetration, multi-wound staining, and ethical caliber scoring.
+- **2.25 km² Living Reserve**: Lush wildflower meadows, riparian creek banks, four ponds, hunting blinds, rock/slope navigation with downhill slide, and shallow-water creek fording (with wading fire-lock) for Stag, Doe, Boar, Red Fox, and big game (Rabbit dry-only). Wildlife exhibit realistic sight/hearing/downwind-scent ranges, predator-prey dynamics, 4 basic needs (`hunger`, `thirst`, `shelter`, `mate`), slow reserve migration, permanent post-startle relocation, spatial vocalizations, and reserve-wide tracks (`Footprint`, `Droppings`, `BrokenTwig`, `Bed`, and 4-tier `Blood`) with floating 3D track freshness inspection.
 
 ### Fieldcraft Tools & Accessibility
 - **Over-Shoulder Cartographic Map & Edge Compass**: Real contour/water topo map with hand-drawn red Sharpie game zones, START marker, and a side-clipped live 3D brass North compass (returns automatically on release).
+- **Right-Hip Hunting Lure (Deer / Boar Call)**: Requires both hands free (firearm stashed). Grab your Lodge-selected wooden lure from your right hip, raise it to your mouth, and squeeze trigger to call nearby game — cup your offhand around the lure for deeper, longer-range projection (returns to hip automatically on release).
 - **Chest-Mounted 6× Stereo Binoculars**: Grab from upper chest for tremor-stabilized stereo-correct `6×` magnification with analog `100m`/`200m`/`300m` stadiametric reticle and extended `700 m` rendering range.
 - **Offhand Analog Wristwatch & Wet-Finger Wind Check**: Glance at your offhand wrist for reserve time, or touch your extended index finger to your face and raise it for a one-gesture live wind-stream reading.
 - **VR Comfort & Persistence**: Standing/Crouching/Prone physical stealth, Smooth Turn (default) or 30° Snap Turn, full **Left-Handed Mode**, and self-lit 3D VR Menu with Player Statistics and atomic JSON Save/Load.
@@ -87,6 +88,7 @@ Controls mirror cleanly when **Left-Handed Mode** (`HAND: LEFT`) is toggled in t
 | Offhand grip at 3-pocket hip belt | Hover for 3D ammo tooltip; squeeze to draw that pocket's cartridge/shell |
 | Two-handed forend + release dominant grip + clear & hold trigger | Physical dominant-hand lever or 4-stage bolt cycling |
 | Engage safety + release both grips (`0.22 s`) | Stash weapon behind dominant shoulder; reach back & squeeze to recover |
+| Dominant grip at right hip (both hands free) + trigger at mouth | Draw & blow Lodge-selected Hunting Lure (cup offhand around call to boost reach) |
 | Offhand grip behind off-shoulder / upper chest | Pull out Cartographic Map + Compass / 6× Stereo Binoculars (auto-return on release) |
 | Extended offhand index to face, then raise upward | One-gesture live wind-stream check |
 
@@ -103,11 +105,11 @@ Controls mirror cleanly when **Left-Handed Mode** (`HAND: LEFT`) is toggled in t
 | `src/main.cpp`, `src/views.hpp`, `src/paths.hpp` | Game loop (`Lodge`/`Reserve`), fixed-step sim, stereo/6× rendering, portable asset/data paths |
 | `src/firearms.{hpp,cpp}`, `src/equipment.{hpp,cpp}` | Physical VR firearm state machines, 9 balanced loads, hip belt, stashing, iron-sight zeroing |
 | `src/weapon_art.{hpp,cpp}`, `src/effects.{hpp,cpp}` | Remodeled MD3 moving sub-parts, 3D ammo/belt/tooltips, ballistic casings, muzzle/impact VFX |
-| `src/lodge.{hpp,cpp}`, `src/wardrobe.{hpp,cpp}` | 3D Hunting Lodge, loadout/blind/quest/wardrobe boards, 16-colour sleeves, achievements, FBO mirror |
-| `src/field_map.{hpp,cpp}`, `src/binoculars.{hpp,cpp}` | Topographic map + edge brass compass, wet-finger wind streams, 6× binoculars, wristwatch, track popup |
-| `src/headset.{hpp,cpp}`, `src/gloves.{hpp,cpp}`, `src/vr_menu.{hpp,cpp}` | OpenXR fusion, shoulder virtual stock, left-handed mode, dynamic sleeve arm skinning, 3D VR menu |
-| `src/simulation.{hpp,cpp}`, `src/anatomy.{hpp,cpp}`, `src/art.{hpp,cpp}` | Wildlife ecology/needs/migration, harvest quests, pose-tracked organ penetration, tracks & wounds |
-| `src/weather.{hpp,cpp}`, `src/atmosphere.{hpp,cpp}`, `src/sound.{hpp,cpp}` | Weather fronts, overcast/daylight shading, real-sample mechanical foley & spatial reserve audio |
+| `src/lodge.{hpp,cpp}`, `src/wardrobe.{hpp,cpp}` | 3D Hunting Lodge, loadout/lure/blind/quest/wardrobe boards, 6-tier Hunter Rank, 16-colour jacket, FBO mirror |
+| `src/field_map.{hpp,cpp}`, `src/binoculars.{hpp,cpp}`, `src/hunting_lure.{hpp,cpp}` | Topographic map + edge compass, wind check, 6× binoculars, wristwatch, track popup, hip hunting lure |
+| `src/headset.{hpp,cpp}`, `src/gloves.{hpp,cpp}`, `src/vr_menu.{hpp,cpp}` | OpenXR fusion, shoulder virtual stock, left-handed mode, full hunting jacket + DQS sleeves, 3D VR menu |
+| `src/simulation.{hpp,cpp}`, `src/anatomy.{hpp,cpp}`, `src/art.{hpp,cpp}` | Wildlife ecology/predators/migration, ideal & adverse quests, pose-tracked organ penetration, tracks & wounds |
+| `src/weather.{hpp,cpp}`, `src/atmosphere.{hpp,cpp}`, `src/sound.{hpp,cpp}` | Session weather presets & fronts, overcast/daylight shading, real-sample mechanical foley & spatial reserve audio |
 | `src/save_game.{hpp,cpp}`, `habitat/habitat.{hpp,cpp}` | Atomic JSON Save/Load, 2.25 km² reserve terrain, meadows, wildflowers, creeks, ponds, blinds |
 | `packaging/{linux,windows,quest}` | Cross-platform release packaging scripts and CMake configs |
 

@@ -85,7 +85,7 @@ void deserializeStats(const json& j, PlayerStats& s) {
     s.vitalHits = j.value("vitalHits", 0);
     s.instantKills = j.value("instantKills", 0);
     if (j.contains("harvestsBySpecies") && j["harvestsBySpecies"].is_array()) {
-        for (size_t i = 0; i < 4 && i < j["harvestsBySpecies"].size(); ++i)
+        for (size_t i = 0; i < 6 && i < j["harvestsBySpecies"].size(); ++i)
             s.harvestsBySpecies[i] = j["harvestsBySpecies"][i].get<int>();
     }
     if (j.contains("organHits") && j["organHits"].is_object()) {
@@ -182,7 +182,7 @@ json serializeAnimal(const Animal& a) {
 Animal deserializeAnimal(const json& j) {
     Animal a{};
     a.id = j.value("id", 0u);
-    a.species = std::clamp(j.value("species", 0), 0, 3);
+    a.species = std::clamp(j.value("species", 0), 0, 5);
     a.p = jsonToVec(j.value("p", json::array()));
     a.goal = jsonToVec(j.value("goal", json::array()), a.p);
     a.home = jsonToVec(j.value("home", json::array()), a.p);
@@ -307,7 +307,7 @@ Mark deserializeMark(const json& j) {
     m.p = jsonToVec(j.value("p", json::array()));
     m.yaw = j.value("yaw", 0.f);
     m.age = j.value("age", 0.f);
-    m.species = std::clamp(j.value("species", 0), 0, 3);
+    m.species = std::clamp(j.value("species", 0), 0, 5);
     m.blood = j.value("blood", false);
     m.weathering = j.value("weathering", 0.f);
     m.bloodKind = static_cast<BloodKind>(std::clamp(j.value("bloodKind", 0), 0, 3));
@@ -341,7 +341,7 @@ void deserializeQuest(const json& j, ActiveQuest& q) {
     q.title = j.value("title", std::string{});
     if (j.contains("targetSpecies") && j["targetSpecies"].is_array()) {
         for (size_t i = 0; i < 2 && i < j["targetSpecies"].size(); ++i)
-            q.targetSpecies[i] = std::clamp(j["targetSpecies"][i].get<int>(), -1, 3);
+            q.targetSpecies[i] = std::clamp(j["targetSpecies"][i].get<int>(), -1, 5);
     }
     if (j.contains("targetCount") && j["targetCount"].is_array()) {
         for (size_t i = 0; i < 2 && i < j["targetCount"].size(); ++i)
@@ -486,7 +486,8 @@ bool saveGame(const std::string& path,
                 {"yaw", snap.playerYaw},
                 {"equipped", snap.equipped},
                 {"braced", snap.braced},
-                {"blindIndex", snap.blindIndex}
+                {"blindIndex", snap.blindIndex},
+                {"lureType", std::clamp(snap.lureType, 0, 1)}
             }},
             {"sim", {
                 {"hour", sim.hour},
@@ -578,12 +579,18 @@ bool loadGame(const std::string& path,
         newSnap.equipped = std::clamp(pj.value("equipped", 0), 0, 2);
         newSnap.braced = pj.value("braced", false);
         newSnap.blindIndex = std::max(0, pj.value("blindIndex", 0));
+        newSnap.lureType = std::clamp(pj.value("lureType", 0), 0, 1);
 
         const auto& sj = root["sim"];
         std::vector<Animal> newAnimals;
         if (sj.contains("animals") && sj["animals"].is_array()) {
             newAnimals.reserve(sj["animals"].size());
-            for (const auto& aj : sj["animals"]) newAnimals.push_back(deserializeAnimal(aj));
+            int loadedBears = 0;
+            for (const auto& aj : sj["animals"]) {
+                Animal a = deserializeAnimal(aj);
+                if (a.species == 5 && ++loadedBears > 1) continue; // Hard cap: <= 1 Bear on reserve
+                newAnimals.push_back(std::move(a));
+            }
         }
         std::vector<Mark> newMarks;
         if (sj.contains("marks") && sj["marks"].is_array()) {
@@ -606,7 +613,7 @@ bool loadGame(const std::string& path,
         if (sj.contains("lastSignInfo") && sj["lastSignInfo"].is_object()) {
             const auto& lj = sj["lastSignInfo"];
             newSign.valid = lj.value("valid", false);
-            newSign.species = std::clamp(lj.value("species", 0), 0, 3);
+            newSign.species = std::clamp(lj.value("species", 0), 0, 5);
             newSign.kind = static_cast<SignKind>(std::clamp(lj.value("kind", 0), 0, int(SignKind::Blood)));
             newSign.bloodKind = static_cast<BloodKind>(std::clamp(lj.value("bloodKind", 0), 0, 3));
             newSign.ageSec = lj.value("ageSec", 0.f);
@@ -649,8 +656,10 @@ bool loadGame(const std::string& path,
         std::vector<PendingPack> newPendingPacks;
         if (sj.contains("pendingPacks") && sj["pendingPacks"].is_array()) {
             for (const auto& pj2 : sj["pendingPacks"]) {
+                int sp = pj2.value("species", 0);
+                if (sp == 5) continue; // Bears never immigrate via pending packs
                 PendingPack p{};
-                p.species = std::clamp(pj2.value("species", 0), 0, 3);
+                p.species = std::clamp(sp, 0, 4);
                 p.count = std::clamp(pj2.value("count", 1), 1, 6);
                 p.timer = std::max(0.f, pj2.value("timer", 30.f));
                 p.departedEdge = std::clamp(pj2.value("departedEdge", -1), -1, 3);
@@ -672,6 +681,8 @@ bool loadGame(const std::string& path,
         sim.playerStepDist = 0.f;
         sim.brushNoise = 0.f;
         sim.brushNoiseRange = 0.f;
+        sim.playerMauled = false;
+        sim.bearAssaultActive = false;
 
         firearms.reset();
         for (int i = 0; i < 3; ++i) firearms.weaponMut(i) = newWeapons[i];
@@ -684,6 +695,84 @@ bool loadGame(const std::string& path,
         if (err) *err = e.what();
         return false;
     }
+}
+
+bool testSaveGame() {
+    auto check = [](bool ok, const char* msg) {
+        if (!ok) throw std::runtime_error(std::string("SaveGame test failed: ") + msg);
+    };
+    namespace fs = std::filesystem;
+    const fs::path tmpPath = fs::temp_directory_path() / "alder_beck_lure_save_test.json";
+    std::error_code ec;
+    fs::remove(tmpPath, ec);
+
+    Sim simOut(4242, BearSpawnMode::GuaranteedQuest);
+    simOut.stats.harvestsBySpecies = {1, 0, 2, 1, 3, 1};
+    FirearmSystem faOut;
+    faOut.applyHuntLoadout(defaultLoadoutConfig(WeaponKind::BoltRifle));
+    SaveSnapshot snapOut{};
+    snapOut.playerPos = {12.f, 18.f, -25.f};
+    snapOut.startPos = {10.f, 18.f, -20.f};
+    snapOut.playerYaw = 0.75f;
+    snapOut.equipped = 1;
+    snapOut.braced = true;
+    snapOut.blindIndex = 2;
+    snapOut.lureType = 1; // Boar Lure
+
+    std::string err;
+    check(saveGame(tmpPath.string(), snapOut, simOut, faOut, &err), "saveGame failed");
+
+    Sim simIn(1111, BearSpawnMode::None);
+    FirearmSystem faIn;
+    SaveSnapshot snapIn{};
+    check(loadGame(tmpPath.string(), snapIn, simIn, faIn, &err), "loadGame failed");
+    check(snapIn.lureType == 1, "loadGame did not round-trip lureType == 1 (Boar)");
+    check(snapIn.blindIndex == 2 && snapIn.equipped == 1 && snapIn.braced,
+          "loadGame did not preserve player snapshot fields");
+    check(simIn.stats.harvestsBySpecies[4] == 3 && simIn.stats.harvestsBySpecies[5] == 1,
+          "loadGame did not round-trip Fox & Bear harvestsBySpecies");
+    int foxesLoaded = 0, bearsLoaded = 0;
+    for (const auto& a : simIn.animals) {
+        if (a.species == 4) ++foxesLoaded;
+        if (a.species == 5) ++bearsLoaded;
+    }
+    check(foxesLoaded >= 1 && bearsLoaded == 1, "loadGame did not preserve Fox and single Bear");
+
+    // Verify tampered save with 2 Bears is clamped strictly to <= 1 Bear on load,
+    // and legacy 4-species saves missing lureType load cleanly.
+    {
+        json root;
+        {
+            std::ifstream in(tmpPath, std::ios::binary);
+            in >> root;
+        }
+        root["player"].erase("lureType");
+        root["sim"]["stats"]["harvestsBySpecies"] = json::array({1, 2, 0, 1});
+        for (const auto& aj : root["sim"]["animals"]) {
+            if (aj.value("species", 0) == 5) {
+                json dupBear = aj;
+                dupBear["id"] = 999999u;
+                root["sim"]["animals"].push_back(dupBear);
+                break;
+            }
+        }
+        {
+            std::ofstream out(tmpPath, std::ios::binary | std::ios::trunc);
+            out << root.dump(2) << '\n';
+        }
+        SaveSnapshot legacySnap{};
+        legacySnap.lureType = 1;
+        check(loadGame(tmpPath.string(), legacySnap, simIn, faIn, &err), "legacy v1 loadGame failed");
+        check(legacySnap.lureType == 0, "legacy save missing lureType must default to 0 (Deer)");
+        check(simIn.stats.harvestsBySpecies[4] == 0 && simIn.stats.harvestsBySpecies[5] == 0,
+              "legacy 4-species save must default Fox & Bear harvests to 0");
+        int cappedBears = 0;
+        for (const auto& a : simIn.animals) if (a.species == 5) ++cappedBears;
+        check(cappedBears <= 1, "loadGame failed to enforce <= 1 Bear cap");
+    }
+
+    fs::remove(tmpPath, ec);
+    return true;
 }
 
 } // namespace reserve

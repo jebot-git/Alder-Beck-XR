@@ -116,7 +116,8 @@ vhunt::Landmark blindLandmarkFor(int blindIndex){
 }
 
 VrMenuStats buildMenuStats(const Sim& sim,const FirearmSystem& firearms,bool smoothTurn,
-                           const std::string& savePath,bool inLodge=false,bool leftHanded=false){
+                           const std::string& savePath,bool inLodge=false,bool leftHanded=false,
+                           int careerScore=0){
     VrMenuStats out{};
     out.shotsFired=sim.stats.shotsFired;
     out.shotsHit=sim.stats.shotsHit;
@@ -137,6 +138,7 @@ VrMenuStats buildMenuStats(const Sim& sim,const FirearmSystem& firearms,bool smo
     out.timePlayedSec=sim.stats.timePlayedSec;
     out.tracksInspected=sim.stats.tracksInspected;
     out.huntScore=sim.stats.huntScore;
+    out.careerScore=careerScore;
     out.cleanKills=sim.stats.cleanKills;
     out.ethicalKills=sim.stats.ethicalKills;
     out.multiShotKills=sim.stats.multiShotKills;
@@ -167,30 +169,6 @@ VrMenuStats buildMenuStats(const Sim& sim,const FirearmSystem& firearms,bool smo
     return out;
 }
 
-// Weather fronts are selected by Weather::elapsed. Find the elapsed value that sits
-// right at the start of `front` so the static session weather is that front's pure state
-// (Fair fronts therefore keep fog == 0).
-float elapsedForFront(int front){
-    float best=81.f*float(front), bestErr=1e9f;
-    for(float e=81.f*front-26.f;e<=81.f*front+26.f;e+=.01f){
-        float phase=e/81.f+.12f*std::sin(e/55.f);
-        if(int(std::floor(phase))!=front)continue;
-        float err=std::abs(phase-(float(front)+.004f));
-        if(err<bestErr){bestErr=err;best=e;}
-    }
-    return best;
-}
-
-// Each session starts with its own atmosphere; nothing switches automatically afterwards.
-struct SessionStart { int front; float hourLo, hourHi, wetness; const char* name; };
-constexpr std::array<SessionStart,5> sessionStarts{{
-    {0,8.4f,17.5f,0.f,"Clear fair"},       // light airs, crisp blue sky, no haze
-    {5,8.4f,17.5f,0.f,"Light breeze"},     // clear blue sky, steadier breeze
-    {4,5.75f,7.6f,.20f,"Morning mist"},    // dawn haze over damp meadows
-    {6,6.5f,17.5f,.45f,"Rain showers"},    // overcast grey sky (cloud~0.78), steady rain (~0.22)
-    {3,7.0f,17.5f,.65f,"Overcast rain"},   // heavy overcast storm (cloud~0.82), misty rain (~0.40)
-}};
-
 // Stereo-correct binocular eye pose: keep each eye's real OpenXR position (IPD),
 // replace the head orientation by the stabilized optical basis while preserving any
 // per-eye canting relative to the head.
@@ -219,6 +197,7 @@ struct Outing {
     GameMode mode=GameMode::Lodge;
     int equipped=0;
     int activeBlindIndex=0;
+    int activeLureType=0; // 0 = Deer Lure, 1 = Boar Lure
     std::uint32_t sessionSeed=0;
     Vec3 player{LodgeLogic::StartPos.x,1.6f,LodgeLogic::StartPos.z};
     Vec3 lastRoomPosition=player;
@@ -265,6 +244,7 @@ struct Outing {
         optIn.leftHanded=profile.leftHanded;
         scene.optics().update(optIn,dt);
         scene.optics().clearHaptics();
+        scene.lure().stow();
     }
 
     explicit Outing(Scenery& scene,std::uint32_t seed=std::random_device{}())
@@ -281,8 +261,9 @@ struct Outing {
         sim.weather.rain=0.f;
         sim.weather.wind={.2f,0.f,0.f};
         sim.animals.clear();
-        scene.lodge().setQuestOffers(generateQuestOffers(sessionSeed));
         loadWardrobeProfile(profilePath,profile);
+        scene.lodge().setQuestOffers(generateQuestOffers(sessionSeed,isMasterHunter(profile),profile.bearQuestCompleted));
+        scene.lodge().setFreeRoamOffer(generateFreeRoamOffer(sessionSeed));
         scene.setSleeveColor(sleeveColorDef(profile.sleeveColor).rgb);
         scene.setLeftHanded(profile.leftHanded);
         scene.lodge().setProfile(profile);
@@ -294,18 +275,17 @@ struct Outing {
 
     void deployToReserve(Headset& headset,Scenery& scene,const LodgeDeployRequest& req){
         ++sessionSeed;
-        sim=Sim(sessionSeed);
+        const bool targetsBear=!req.quest.freeRoam
+            &&((req.quest.objectiveCount>=1&&req.quest.targetCount[0]>0&&req.quest.targetSpecies[0]==5)
+               ||(req.quest.objectiveCount>=2&&req.quest.targetCount[1]>0&&req.quest.targetSpecies[1]==5));
+        const BearSpawnMode bearMode=targetsBear?BearSpawnMode::GuaranteedQuest
+            :(req.quest.freeRoam?BearSpawnMode::RandomFreeRoam:BearSpawnMode::None);
+        sim=Sim(sessionSeed,bearMode);
         wireSimCallbacks(scene);
-        std::mt19937 rng(sessionSeed^0x5eed1e55u);
-        const auto& start=sessionStarts[rng()%sessionStarts.size()];
-        sim.autoTime=false;
-        sim.autoWeather=false;
-        sim.hour=std::uniform_real_distribution<float>(start.hourLo,start.hourHi)(rng);
-        sim.weather.elapsed=elapsedForFront(start.front);
-        sim.weather.wetness=start.wetness;
-        sim.weather.advance(0.f,sim.hour);
+        sim.applyConditions(req.quest.startHour,req.quest.weatherPreset);
 
         activeBlindIndex=std::clamp(req.blindIndex,0,2);
+        activeLureType=std::clamp(req.lureType,0,1);
         auto blind=blindLandmarkFor(activeBlindIndex);
         startPos=blind.pos;
         sim.clearStartVicinity(startPos,115.f);
@@ -330,13 +310,15 @@ struct Outing {
         suppressTriggerUntilRelease=true;
         scene.menu().close();
         stowOffhandTools(scene,tracking,.02f);
+        scene.lure().reset();
+        scene.lure().setCallMode(activeLureType);
         scene.map().setGameZones(sim.gameZones());
         seenMigrationEpoch=sim.migrationEpoch;
         scene.map().setStartPosition(startPos);
         mode=GameMode::Reserve;
 
-        std::cerr<<"Alder Beck: Deployed to "<<blind.name<<" ("<<start.name<<" at "
-                 <<int(sim.hour)<<":"<<(int(sim.hour*60)%60<10?"0":"")<<int(sim.hour*60)%60
+        std::cerr<<"Alder Beck: Deployed to "<<blind.name<<" ("<<weatherPresetLabel(req.quest.weatherPreset)
+                 <<" at "<<formatClockHHMM(sim.hour)
                  <<", "<<weaponDisplayName(equipped)<<", "<<firearms.totalRemainingAmmo(equipped)
                  <<" rds, "<<formatQuestStatus(sim.activeQuest)<<")\n";
     }
@@ -347,7 +329,11 @@ struct Outing {
         summary.reason=reason.empty()?"RETURNED TO LODGE":reason;
         summary.questTitle=(!sim.activeQuest.active||sim.activeQuest.freeRoam)
             ?"FREE ROAM":sim.activeQuest.title;
-        summary.questCompleted=sim.activeQuest.active&&!sim.activeQuest.freeRoam&&sim.activeQuest.completed;
+        summary.questCompleted=!sim.playerMauled&&sim.activeQuest.active&&!sim.activeQuest.freeRoam&&sim.activeQuest.completed;
+        const bool completedBearContract=summary.questCompleted
+            &&((sim.activeQuest.objectiveCount>=1&&sim.activeQuest.targetCount[0]>0&&sim.activeQuest.targetSpecies[0]==5)
+               ||(sim.activeQuest.objectiveCount>=2&&sim.activeQuest.targetCount[1]>0&&sim.activeQuest.targetSpecies[1]==5));
+        if(completedBearContract) profile.bearQuestCompleted=true;
         summary.harvests=sim.stats.totalHarvests();
         summary.huntScore=sim.stats.huntScore;
         summary.cleanKills=sim.stats.cleanKills;
@@ -356,8 +342,11 @@ struct Outing {
         evaluateAchievements(profile,sim.stats,summary.questCompleted);
         saveWardrobeProfile(profilePath,profile);
         scene.lodge().setProfile(profile);
+        scene.lodge().selectLure(activeLureType);
         scene.lodge().setLastSummary(summary);
-        scene.lodge().setQuestOffers(generateQuestOffers(++sessionSeed));
+        ++sessionSeed;
+        scene.lodge().setQuestOffers(generateQuestOffers(sessionSeed,isMasterHunter(profile),profile.bearQuestCompleted));
+        scene.lodge().setFreeRoamOffer(generateFreeRoamOffer(sessionSeed));
 
         scene.menu().close();
         firearms.setWeaponStashed(false);
@@ -366,6 +355,7 @@ struct Outing {
         headset.setVirtualStockSuppressed(false);
         auto curTrack=headset.pose(player,yaw);
         stowOffhandTools(scene,curTrack,.02f);
+        scene.lure().reset();
 
         player={LodgeLogic::StartPos.x,1.6f,LodgeLogic::StartPos.z};
         yaw=0.f;
@@ -381,6 +371,8 @@ struct Outing {
         sim.weather.rain=0.f;
         sim.weather.wind={.2f,0.f,0.f};
         sim.animals.clear();
+        sim.playerMauled=false;
+        sim.bearAssaultActive=false;
         mode=GameMode::Lodge;
         std::cerr<<"Alder Beck: Returned to Hunting Lodge ("<<summary.reason
                  <<", score "<<summary.huntScore<<" "<<summary.grade<<")\n";
@@ -425,12 +417,13 @@ struct Outing {
             // clears the wind gesture, so the menu is always visible and reachable.
             stowOffhandTools(scene,tracking,dt);
             const bool inLodge=(mode==GameMode::Lodge);
-            auto stats=buildMenuStats(sim,firearms,headset.smoothTurn(),savePath,inLodge,profile.leftHanded);
+            auto stats=buildMenuStats(sim,firearms,headset.smoothTurn(),savePath,inLodge,
+                                      profile.leftHanded,profile.careerScore);
             MenuAction act=scene.menu().update(tracking,controls,stats,dt);
             switch(act){
                 case MenuAction::Save:{
                     if(inLodge) break;
-                    SaveSnapshot snap{player,startPos,yaw,equipped,tracking.braced,activeBlindIndex};
+                    SaveSnapshot snap{player,startPos,yaw,equipped,tracking.braced,activeBlindIndex,activeLureType};
                     std::string err;
                     if(saveGame(savePath,snap,sim,firearms,&err)){
                         scene.menu().setStatus("GAME SAVED!");
@@ -447,6 +440,10 @@ struct Outing {
                     if(loadGame(savePath,snap,sim,firearms,&err)){
                         wireSimCallbacks(scene);
                         firearms.setWeaponStashed(false);
+                        activeLureType=std::clamp(snap.lureType,0,1);
+                        scene.lure().reset();
+                        scene.lure().setCallMode(activeLureType);
+                        scene.lodge().selectLure(activeLureType);
                         player=snap.playerPos;
                         yaw=snap.playerYaw;
                         equipped=std::clamp(snap.equipped,0,int(profiles.size())-1);
@@ -464,10 +461,11 @@ struct Outing {
                         scene.map().setStartPosition(startPos);
                         lastInspectSeq=sim.lastSignInfo.inspectSeq;
                         // Seed outing watermarks from loaded save so pre-save progress is not double-counted.
-                        for(int s=0;s<4;++s)
+                        for(int s=0;s<6;++s)
                             profile.outingHarvestsSeen[s]=sim.stats.harvestsBySpecies[static_cast<std::size_t>(s)];
                         profile.outingCleanKillsSeen=sim.stats.cleanKills;
                         profile.outingTracksSeen=sim.stats.tracksInspected;
+                        profile.outingScoreSeen=std::max(0,sim.stats.huntScore);
                         profile.outingQuestCounted=sim.activeQuest.active&&!sim.activeQuest.freeRoam&&sim.activeQuest.completed;
                         if(inLodge){
                             scene.menu().close();
@@ -607,7 +605,7 @@ struct Outing {
         if(controls.stockToggle) headset.haptic(domIdx,.18f,20);
 
         // Dominant primary button (A when RH, X when LH): inspect wildlife track or recover downed game.
-        if(controls.interact&&sim.interact(tracking.eye,tracking.headForward)){
+        if(!sim.playerMauled&&controls.interact&&sim.interact(tracking.eye,tracking.headForward)){
             headset.haptic(domIdx,.28f,30);
             const bool qDone=sim.activeQuest.active&&!sim.activeQuest.freeRoam&&sim.activeQuest.completed;
             if(evaluateAchievements(profile,sim.stats,qDone)>0){
@@ -622,19 +620,51 @@ struct Outing {
             scene.optics().triggerTrackPopup(sim.lastSignInfo);
         }
 
-        // Over-shoulder map + compass, wet-finger wind check, and chest binoculars (offhand).
+        // Right-hip woodland hunting lure (requires both hands free: weapon stashed,
+        // no map/binoculars/wind/ammo held) + over-shoulder map, wind check, and chest binoculars.
+        bool lureHeld=false;
         {
             const auto& off=firearms.offhand();
             const bool weaponBusy=!firearms.isWeaponStashed()
                 &&(off.activeGrab!=GrabZone::None||off.carry!=OffhandCarry::None);
-            const bool externallyOccupied=scene.map().isOccupyingOffhand()||scene.optics().isHeld();
+            const bool bothHandsFree=
+                mode==GameMode::Reserve&&
+                controls.focused&&
+                fadeTarget==FadeTarget::None&&
+                !scene.menu().isOpen()&&
+                firearms.isWeaponStashed()&&
+                off.activeGrab==GrabZone::None&&
+                off.carry==OffhandCarry::None&&
+                !scene.map().isOccupyingOffhand()&&
+                !scene.optics().isHeld();
+
+            LureInput lureIn{};
+            lureIn.head=tracking.head;
+            lureIn.headPos=tracking.eye;
+            lureIn.headForward=tracking.headForward;
+            lureIn.hands[0]=makeHandInput(tracking.hands[0],controls.hand[0]);
+            lureIn.hands[1]=makeHandInput(tracking.hands[1],controls.hand[1]);
+            lureIn.hipAnchor=tracking.rightHipLurePos;
+            lureIn.mouthPos=tracking.mouthPos;
+            lureIn.bothHandsFree=bothHandsFree;
+            lureIn.focused=controls.focused&&fadeTarget==FadeTarget::None;
+            lureIn.activeInReserve=(mode==GameMode::Reserve);
+            LureOutput lureOut=scene.lure().update(lureIn,dt);
+            for(const auto& h:lureOut.haptics) headset.haptic(h.hand,h.amp,h.ms);
+            if(lureOut.callTriggered){
+                sound.playLureCall(lureOut.callMode,lureOut.cupped);
+                sim.useLure(lureOut.callOrigin,lureOut.callMode,lureOut.cupped);
+            }
+            lureHeld=lureOut.held;
+
+            const bool externallyOccupied=scene.map().isOccupyingOffhand()||scene.optics().isHeld()||lureHeld;
             FieldMapInput mapIn{};
             mapIn.focused=controls.focused;
             mapIn.left=tracking.hands[offIdx];
             mapIn.leftSqueezePressed=controls.hand[offIdx].squeezePressed;
             mapIn.leftSqueezeHeld=controls.hand[offIdx].squeezeHeld;
             mapIn.leftTriggerHeld=controls.hand[offIdx].triggerHeld;
-            mapIn.offhandBusy=(weaponBusy&&!externallyOccupied)||scene.optics().isHeld();
+            mapIn.offhandBusy=(weaponBusy&&!externallyOccupied)||scene.optics().isHeld()||lureHeld;
             mapIn.eye=tracking.eye;
             mapIn.shoulderMapPos=tracking.shoulderMapPos;
             mapIn.mouthPos=tracking.mouthPos;
@@ -649,7 +679,7 @@ struct Outing {
             optIn.left=tracking.hands[offIdx];
             optIn.leftSqueezePressed=controls.hand[offIdx].squeezePressed;
             optIn.leftSqueezeHeld=controls.hand[offIdx].squeezeHeld;
-            optIn.offhandBusy=(weaponBusy&&!externallyOccupied)||scene.map().isOccupyingOffhand();
+            optIn.offhandBusy=(weaponBusy&&!externallyOccupied)||scene.map().isOccupyingOffhand()||lureHeld;
             optIn.eye=tracking.eye;
             optIn.headForward=tracking.headForward;
             optIn.headUp=tracking.headUp;
@@ -666,8 +696,8 @@ struct Outing {
         fin.weaponPose=tracking.gear;
         fin.left=makeHandInput(tracking.hands[offIdx],controls.hand[offIdx]);
         fin.right=makeHandInput(tracking.hands[domIdx],controls.hand[domIdx]);
-        if(suppressTriggerUntilRelease||fadeTarget!=FadeTarget::None){
-            if(fadeTarget==FadeTarget::None&&!controls.hand[domIdx].triggerHeld&&controls.hand[domIdx].trigger<.25f){
+        if(suppressTriggerUntilRelease||fadeTarget!=FadeTarget::None||sim.playerMauled){
+            if(fadeTarget==FadeTarget::None&&!sim.playerMauled&&!controls.hand[domIdx].triggerHeld&&controls.hand[domIdx].trigger<.25f){
                 suppressTriggerUntilRelease=false;
             }else{
                 fin.right.trigger=0.f;
@@ -683,9 +713,10 @@ struct Outing {
         fin.shoulderBraced=tracking.shoulderBraced;
         fin.hasCustomMuzzle=true;
         fin.customMuzzleLocal=scene.muzzleLocal(equipped);
-        // A wading hunter cannot fire; the map/wind gesture owns the offhand.
+        // A wading hunter cannot fire; map/binos/lure own the hands while active.
         fin.inWater=wading;
-        fin.offhandOccupiedExternally=scene.map().isOccupyingOffhand()||scene.optics().isHeld();
+        fin.offhandOccupiedExternally=scene.map().isOccupyingOffhand()||scene.optics().isHeld()||lureHeld;
+        fin.dominantOccupiedExternally=lureHeld;
 
         firearms.update(fin,dt);
         firearms.syncToKits(sim.kits);
@@ -714,7 +745,7 @@ struct Outing {
         firearms.clearEvents();
 
         auto stance=static_cast<Stance>(std::clamp(controls.stance,0,2));
-        float maxSpeed=stance==Stance::Prone?.45f:(stance==Stance::Crouching?1.05f:2.40f);
+        float maxSpeed=sim.playerMauled?0.f:(stance==Stance::Prone?.45f:(stance==Stance::Crouching?1.05f:2.40f));
         if(wading) maxSpeed*=.48f;
         float stickMag=std::hypot(controls.side,controls.forward);
         float roomSpeed=dt>.001f?(roomDist/dt):0.f;
@@ -786,8 +817,15 @@ struct Outing {
             seenMigrationEpoch=sim.migrationEpoch;
             scene.map().setGameZones(sim.gameZones());
         }
-        // Automatic return to Hunting Lodge on quest completion or running out of ammunition.
-        if(!returnPending&&fadeTarget==FadeTarget::None){
+        // Automatic return to Hunting Lodge on bear assault (hunt failure), quest completion, or out of ammo.
+        if(sim.playerMauled&&fadeTarget==FadeTarget::None&&
+           (!returnPending||pendingReturnReason!="HUNT FAILED - BEAR ATTACK")){
+            returnPending=true;
+            returnDelay=.85f;
+            pendingReturnReason="HUNT FAILED - BEAR ATTACK";
+            headset.haptic(0,.95f,180);
+            headset.haptic(1,.95f,180);
+        }else if(!returnPending&&fadeTarget==FadeTarget::None){
             if(sim.activeQuest.active&&!sim.activeQuest.freeRoam&&sim.activeQuest.completed){
                 returnPending=true;
                 returnDelay=2.2f;
@@ -877,8 +915,8 @@ int run(int limit){
 int testRender(){
     Context context;
     Scenery scene;
-    Sim sim(6401);
-    for(int i=0;i<4;i++){
+    Sim sim(6401,BearSpawnMode::GuaranteedQuest);
+    for(int i=0;i<6;i++){
         Animal actor{};
         actor.species=i;
         actor.yaw=.75f;
@@ -963,6 +1001,24 @@ int testRender(){
             glReadPixels(352,252,96,96,GL_RGBA,GL_UNSIGNED_BYTE,dx<0?left.data():right.data());
         }
         if(left==right||glGetError()!=GL_NO_ERROR)throw std::runtime_error("Stereo render check failed");
+    }
+    // Explicitly render Red Fox (4) and Brown Bear (5) in front of the camera alongside the Full Player Jacket.
+    {
+        Sim wildlifeSim=sim;
+        wildlifeSim.animals.clear();
+        for(int sp:{4,5}){
+            Animal a{};
+            a.species=sp;
+            a.state=Idle;
+            a.yaw=.5f;
+            float px=(sp==4)?-1.1f:1.3f;
+            float pz=rig.eye.z-((sp==4)?4.2f:6.2f);
+            a.p={px,vhunt::groundHeight(px,pz),pz};
+            wildlifeSim.animals.push_back(a);
+        }
+        auto proj=avp::projection({-.8f,.8f,.65f,-.65f},.025f,720);
+        scene.render(wildlifeSim,rig,0,false,proj,rig.head,800,600,&firearms);
+        if(glGetError()!=GL_NO_ERROR)throw std::runtime_error("Fox/Bear GL render check failed");
     }
     // Verify 3D VrMenu GPU texture upload & stereo draw with GL_NO_ERROR.
     scene.menu().open(rig);
@@ -1092,6 +1148,51 @@ int testRender(){
         scene.optics().clearHaptics();
     }
 
+    // Verify Right-Hip Hunting Lure (both Deer and Boar models) renders cleanly stowed and held with GL_NO_ERROR.
+    {
+        auto proj=avp::projection({-.8f,.8f,.65f,-.65f},.025f,720);
+        for(int lureMode=0;lureMode<2;++lureMode){
+            scene.lure().reset();
+            scene.lure().setCallMode(lureMode);
+            LureInput li{};
+            li.head=rig.head;
+            li.headPos=rig.eye;
+            li.headForward={0.f,0.f,-1.f};
+            li.activeInReserve=true;
+            li.focused=true;
+            li.bothHandsFree=true;
+            li.hipAnchor=rig.eye+Vec3{.20f,-.44f,-.02f};
+            li.mouthPos=rig.eye+Vec3{0.f,-.10f,-.08f};
+            for(int h=0;h<2;++h){
+                li.hands[h].valid=true;
+                li.hands[h].pos=rig.hands[h].position;
+                li.hands[h].pose=rig.hands[h].grip;
+            }
+            // Stowed right-hip render
+            scene.lure().update(li,.02f);
+            scene.render(sim,rig,0,false,proj,rig.head,800,600,&firearms);
+            if(glGetError()!=GL_NO_ERROR)throw std::runtime_error("Stowed hunting lure GL render check failed");
+
+            // Held + blown at mouth render
+            li.hands[1].pos=li.hipAnchor;
+            li.hands[1].pose=avp::translation(li.hipAnchor.x,li.hipAnchor.y,li.hipAnchor.z);
+            li.hands[1].squeezePressed=li.hands[1].squeezeHeld=true;
+            auto lo=scene.lure().update(li,.02f);
+            if(!lo.held)throw std::runtime_error("Hunting lure did not grab when both hands free");
+            li.hands[1].squeezePressed=false;
+            li.hands[1].pos=li.mouthPos;
+            li.hands[1].pose=avp::translation(li.mouthPos.x,li.mouthPos.y,li.mouthPos.z);
+            li.hands[1].triggerPressed=li.hands[1].triggerHeld=true;
+            lo=scene.lure().update(li,.02f);
+            if(!lo.callTriggered||lo.callMode!=lureMode)
+                throw std::runtime_error("Hunting lure did not trigger expected call mode at mouth");
+            scene.render(sim,rig,0,false,proj,rig.head,800,600,&firearms);
+            if(glGetError()!=GL_NO_ERROR)throw std::runtime_error("Held hunting lure GL render check failed");
+            scene.lure().stow();
+        }
+        scene.lure().reset();
+    }
+
     // Verify Hunting Lodge 3D interior, MD3 gun rack, wardrobe cosmetics, live mirror FBO, and stereo fade overlay.
     {
         XrPlayer lodgeRig=rig;
@@ -1109,16 +1210,28 @@ int testRender(){
         testProfile.hatIndex=1;     // Flat Cap (starter)
         scene.setSleeveColor(sleeveColorDef(testProfile.sleeveColor).rgb);
         scene.lodge().setProfile(testProfile);
-        scene.lodge().setQuestOffers(generateQuestOffers(6401));
+        scene.lodge().setQuestOffers(generateQuestOffers(6401,true,false));
+        scene.lodge().setFreeRoamOffer(generateFreeRoamOffer(6401));
         XrControls lodgeCtrl{};
         scene.lodge().update(lodgeRig,lodgeCtrl,.02f);
         scene.updateLodge(lodgeRig,.02f);
         if(scene.armVertices()!=6384)throw std::runtime_error("Arm geometry lost in Hunting Lodge");
+        if(scene.jacketVertices()==0)throw std::runtime_error("Full Player Jacket mesh missing");
+        // Lodge Mirror FBO renders Full Player Jacket (drawJacketBody = true) without shoulder egg-caps.
         scene.renderLodgeMirror(lodgeRig,testProfile,10.f);
         if(glGetError()!=GL_NO_ERROR)throw std::runtime_error("Hunting Lodge mirror FBO render check failed");
         auto proj=avp::projection({-.8f,.8f,.65f,-.65f},.025f,720);
+        // First-person Lodge renders hands/sleeves only (drawJacketBody = false) for unobstructed view.
         scene.renderLodge(lodgeRig,proj,lodgeRig.head,800,600,10.f,0.f);
         if(glGetError()!=GL_NO_ERROR)throw std::runtime_error("Hunting Lodge GL render check failed");
+        auto lookDown=avp::multiply(lodgeRig.head,avp::Matrix{
+            1.f,0.f,0.f,0.f,
+            0.f,.70710678f,-.70710678f,0.f,
+            0.f,.70710678f,.70710678f,0.f,
+            0.f,0.f,0.f,1.f
+        });
+        scene.renderLodge(lodgeRig,proj,lookDown,800,600,10.f,0.f);
+        if(glGetError()!=GL_NO_ERROR)throw std::runtime_error("First-person Lodge downward GL render check failed");
         scene.renderLodge(lodgeRig,proj,lodgeRig.head,800,600,10.f,1.f);
         std::array<unsigned char,32*32*4> black{};
         glReadPixels(384,284,32,32,GL_RGBA,GL_UNSIGNED_BYTE,black.data());
@@ -1242,6 +1355,8 @@ int main(int argc,char** argv){
             if(!reserve::testLodge())return 1;
             if(!reserve::testFieldMap())return 1;
             if(!reserve::testBinoculars())return 1;
+            if(!reserve::testSaveGame())return 1;
+            reserve::testHuntingLure();
             vhunt::checkHabitat();
             if(reserve::testHeadset()||reserve::testSound())return 1;
             return reserve::testSimulation();

@@ -10,6 +10,7 @@
 #include "lodge.hpp"
 #include "field_map.hpp"
 #include "binoculars.hpp"
+#include "hunting_lure.hpp"
 #include "paths.hpp"
 #include "habitat/habitat.hpp"
 #include <algorithm>
@@ -59,6 +60,7 @@ class Scenery {
     Lodge huntingLodge{renderer};
     FieldMap fieldMap{renderer};
     Binoculars binoculars{renderer};
+    HuntingLure huntingLure{renderer};
     std::vector<std::unique_ptr<ActorArt>> gear;
     float animTime=0.f;
     bool leftHanded_=false;
@@ -66,11 +68,12 @@ public:
     std::vector<std::unique_ptr<ActorArt>> animals;
     Scenery(){
         auto assets=std::filesystem::path(assetPath());
-        for(std::string name:{"stag","doe","boar","rabbit"})
+        for(std::string name:{"stag","doe","boar","rabbit","fox","bear"})
             animals.emplace_back(std::make_unique<ActorArt>(renderer,assets/"animals"/(name+".md3")));
         for(std::string name:{"hunting","enfield","lightning"})
             gear.emplace_back(std::make_unique<ActorArt>(renderer,assets/"gear"/(name+".md3")));
         effects.setTerrainHeight([](float x,float z){return vhunt::groundHeight(x,z);});
+        huntingLure.load();
     }
     VrMenu& menu(){return vrMenu;}
     const VrMenu& menu()const{return vrMenu;}
@@ -82,6 +85,8 @@ public:
     const FieldMap& map()const{return fieldMap;}
     Binoculars& optics(){return binoculars;}
     const Binoculars& optics()const{return binoculars;}
+    HuntingLure& lure(){return huntingLure;}
+    const HuntingLure& lure()const{return huntingLure;}
     void setCasingBounceCallback(Effects::BounceCallback cb){
         effects.setBounceCallback(std::move(cb));
     }
@@ -114,8 +119,8 @@ public:
             auto weaponQuat=iron::normalized(weaponMatrixToQuat(weaponWorld));
             const auto& grip=weaponGripProfile(firearms.equipped());
             const auto& off=firearms.offhand();
-            // While the offhand holds the map/binoculars or reads the wind, it keeps its tracked pose.
-            const bool offExternal=fieldMap.isOccupyingOffhand()||binoculars.isHeld();
+            // While the offhand holds the map/binoculars/lure or reads the wind, it keeps its tracked pose.
+            const bool offExternal=fieldMap.isOccupyingOffhand()||binoculars.isHeld()||huntingLure.isHeld();
             if(off.hasIkTarget&&offValid&&!offExternal){
                 if(off.activeGrab==GrabZone::Forend){
                     // Cup the offhand palm (+78 deg LH-off / -78 deg RH-off) palm-up under
@@ -175,7 +180,7 @@ public:
     void renderLodgeMirror(const XrPlayer& player,const WardrobeProfile& profile,float hour=10.f){
         const int watchHand=leftHanded_?1:0;
         huntingLodge.renderMirror(player,profile,gear,[&](const iron::MeshFrame& mf){
-            hands.draw(mf,player);
+            hands.draw(mf,player,true);
             binoculars.drawWristwatch(mf,player,hour,player.arms?&hands.resolved()[watchHand]:nullptr,watchHand);
         });
     }
@@ -194,7 +199,7 @@ public:
         glClear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);
         const int watchHand=leftHanded_?1:0;
         huntingLodge.draw(frame,player,gear,!vrMenu.isOpen());
-        hands.draw(frame,player);
+        hands.draw(frame,player,false);
         binoculars.drawWristwatch(frame,player,hour,player.arms?&hands.resolved()[watchHand]:nullptr,watchHand);
         vrMenu.draw(frame);
         if(fadeAlpha>.001f){
@@ -224,8 +229,9 @@ public:
         shadows.draw(renderer,frame,sim,eye);
         drawSign(renderer,frame,sim,eye);
         for(const auto& a:sim.animals){
-            if(a.recovered||!visibleAnimal(frame.viewProjection,a.p,eye,frame.fogDensity,
-                                           binocularsActive?700.f:175.f))continue;
+            if(a.recovered||a.species<0||a.species>=int(animals.size())||
+               !visibleAnimal(frame.viewProjection,a.p,eye,frame.fogDensity,
+                              binocularsActive?700.f:175.f))continue;
             auto actor=frame;
             actor.pose=animalWorldPose(a);
             // Always pass &a so healthy animals also animate LayDown/Rest/GetUp blends, breathing & terrain slope alignment.
@@ -269,10 +275,11 @@ public:
                 gear.at(equipped)->draw(held,0,headingOf(player.gear));
             }
         }
-        hands.draw(frame,player);
+        hands.draw(frame,player,false);
         effects.draw(frame,player,firearms==nullptr&&supply);
         fieldMap.draw(frame);
         binoculars.drawModel(frame);
+        huntingLure.drawModel(frame);
         // Mount the watch on the offhand wrist as actually rendered (including any
         // forend/bolt/lever grip override), mirroring cleanly to the right wrist in LH mode.
         const int watchHand=leftHanded_?1:0;
@@ -284,5 +291,6 @@ public:
         }
     }
     size_t armVertices()const{return hands.vertices();}
+    size_t jacketVertices()const{return hands.jacketVertices();}
 };
 }

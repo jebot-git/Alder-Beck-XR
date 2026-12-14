@@ -190,7 +190,7 @@ void testRegionalRanges() {
 }
 void testDensityAndSpacing() {
     std::array<int,4> populations{};
-    constexpr float bodyRadius[]={.95f,.84f,.78f,.30f};
+    constexpr float bodyRadius[6]={.95f,.84f,.78f,.30f,.42f,1.12f};
     constexpr unsigned seeds[]={6401,2561,17,193};
     for(size_t run=0;run<populations.size();++run) {
         Sim sim(seeds[run]);
@@ -866,7 +866,7 @@ void testAnimalCallsAndGameZones() {
         require(z.radius >= 115.f && z.radius <= 160.f, "GameZone radius out of expected broad range");
         require(std::abs(z.x) < vhunt::playLimit && std::abs(z.z) < vhunt::playLimit,
                 "GameZone center outside reserve bounds");
-        require(z.species >= 0 && z.species < 4, "Invalid GameZone species");
+        require(z.species >= 0 && z.species <= 4, "Invalid GameZone species (Bear must never appear on map)");
     }
 }
 
@@ -1732,7 +1732,7 @@ void testQuestAndAmmoBalance() {
             require(q.objectiveCount >= 1 && q.objectiveCount <= 2, "Quest objectiveCount out of range");
             require(q.rewardBonus > 0, "Quest offer rewardBonus must be positive");
             for (int i = 0; i < q.objectiveCount; ++i) {
-                require(q.targetSpecies[i] >= 0 && q.targetSpecies[i] <= 3 && q.targetCount[i] >= 1,
+                require(q.targetSpecies[i] >= 0 && q.targetSpecies[i] <= 4 && q.targetCount[i] >= 1,
                         "Quest offer targetSpecies or targetCount invalid");
             }
             titles.insert(q.title);
@@ -1906,19 +1906,23 @@ void testRiverCrossingAndSlowWading() {
     Vec3 hunterPos = ground(westBank.x - 20.f, zTest) + Vec3{0.f, 1.6f, 0.f};
     Vec3 farEastGoal = ground(eastBank.x + 42.f, zTest);
 
-    // 1. Wounded/fleeing Stag, Doe, and Boar smoothly wade across the non-ford creek at slow pace
-    //    and emit WaterSplashEvent within 65m of the hunter without stalling on the bank.
-    for (int sp : {0, 1, 2}) {
+    // 1. Fleeing Stag, Doe, Boar, Red Fox, and Brown Bear smoothly wade across the non-ford creek
+    //    at slow pace and emit WaterSplashEvent within 65m of the hunter without stalling on the bank.
+    for (int sp : {0, 1, 2, 4, 5}) {
         auto sim = single(sp, startWest);
         sim.autoTime = false;
         sim.autoWeather = false;
         auto& a = sim.animals[0];
-        a.woundedByPlayer = true;
-        a.trauma = 0.20f;
-        a.mobility = 0.80f;
-        a.bleed = 0.002f;
+        // For Bear (5), keep unwounded and observer at ~33m so Bear flees east across creek rather than charging west.
+        Vec3 obsPos = (sp == 5) ? (ground(westBank.x - 36.f, zTest) + Vec3{0.f, 1.6f, 0.f}) : hunterPos;
+        if (sp != 5) {
+            a.woundedByPlayer = true;
+            a.trauma = 0.20f;
+            a.mobility = 0.80f;
+            a.bleed = 0.002f;
+        }
         a.fear = 25.f;
-        a.threat = hunterPos;
+        a.threat = obsPos;
         a.displaced = true;
         a.home = farEastGoal;
 
@@ -1931,7 +1935,7 @@ void testRiverCrossingAndSlowWading() {
         for (int i = 0; i < 300; ++i) { // 30s
             Vec3 prev = a.p;
             float prevWd = vhunt::waterDepth(prev.x, prev.z);
-            sim.tick(step, hunterPos, 1.0f, Stance::Standing);
+            sim.tick(step, obsPos, 1.0f, Stance::Standing);
             float moved = planar(a.p, prev);
             if (prevWd > 0.35f) {
                 enteredWater = true;
@@ -1947,9 +1951,9 @@ void testRiverCrossingAndSlowWading() {
                 break;
             }
         }
-        require(enteredWater, "Fleeing stag/doe/boar failed to enter shallow creek at non-ford crossing");
-        require(reachedEastBank, "Fleeing stag/doe/boar stalled at river bank instead of reaching far shore");
-        require(emittedSplash, "Wading stag/doe/boar failed to emit WaterSplashEvent within 65m");
+        require(enteredWater, "Fleeing stag/doe/boar/fox/bear failed to enter shallow creek at non-ford crossing");
+        require(reachedEastBank, "Fleeing stag/doe/boar/fox/bear stalled at river bank instead of reaching far shore");
+        require(emittedSplash, "Wading stag/doe/boar/fox/bear failed to emit WaterSplashEvent within 65m");
         if (wetTime > 0.25f && dryTime > 0.25f) {
             float wetSpeed = wetDist / wetTime;
             float drySpeed = dryDist / dryTime;
@@ -1973,11 +1977,557 @@ void testRiverCrossingAndSlowWading() {
         }
     }
 }
+
+void testHuntingLureAI() {
+    // Place hunter in open Alder Meadow (-5, -8) and calm wildlife ~55m south on clear walkable ground.
+    Vec3 callOrigin = ground(-5.f, -8.f) + Vec3{0.f, 1.55f, 0.f};
+    Vec3 stagStart  = ground(-5.f, 47.f);
+    while (!vhunt::walkable(stagStart.x, stagStart.z)) stagStart = ground(stagStart.x - 2.f, stagStart.z);
+
+    // 1. Calm stag hears matching Deer lure (mode=0), pauses in Alert, then walks cautiously
+    //    toward a target 14..22m short of origin (stopping at shooting range, never into player).
+    {
+        auto sim = single(0, stagStart);
+        sim.autoTime = false;
+        sim.autoWeather = false;
+        sim.weather.wind = {};
+        sim.weather.rain = 0.f;
+        sim.weather.gust = 0.f;
+        auto& stag = sim.animals[0];
+        stag.pause = 20.f;
+        float d0 = planar(stag.p, callOrigin);
+        int heard = sim.useLure(callOrigin, 0, true);
+        require(heard == 1 && stag.lureActive && stag.state == Alert,
+                "Calm stag failed to hear matching Deer lure and enter Alert");
+        float tgtDist = planar(stag.lureTarget, callOrigin);
+        require(tgtDist >= 12.f && tgtDist <= 26.f,
+                "Lure investigation target was not 14..22m short of call origin");
+
+        // Tick with distant observer so player visibility doesn't spook the approaching stag.
+        bool walkedToward = false;
+        for (int i = 0; i < 450; ++i) { // 45s
+            quietTick(sim);
+            if (stag.state == Walk && stag.lureActive) walkedToward = true;
+            if (!stag.lureActive && walkedToward) break;
+        }
+        float dEnd = planar(stag.p, callOrigin);
+        require(walkedToward && dEnd < d0 - 12.f && dEnd >= 11.5f,
+                "Lured stag failed to approach cautiously and stop short of call origin");
+    }
+
+    // 2. Fleeing, wounded, or high-suspicion animals ignore the lure.
+    {
+        auto sim = single(0, stagStart);
+        sim.autoTime = false;
+        sim.weather.wind = {};
+        sim.weather.rain = 0.f;
+        auto& stag = sim.animals[0];
+        stag.fear = 8.f;
+        stag.state = Run;
+        require(sim.useLure(callOrigin, 0, true) == 0 && !stag.lureActive,
+                "Fleeing stag wrongly reacted to lure");
+
+        stag.fear = 0.f;
+        stag.state = Idle;
+        stag.woundedByPlayer = true;
+        require(sim.useLure(callOrigin, 0, true) == 0 && !stag.lureActive,
+                "Wounded stag wrongly reacted to lure");
+
+        stag.woundedByPlayer = false;
+        stag.suspicion = 0.80f * stag.nerve;
+        require(sim.useLure(callOrigin, 0, true) == 0 && !stag.lureActive,
+                "High-suspicion stag wrongly reacted to lure");
+    }
+
+    // 3. Species-specific Deer (0) & Boar (1) lures: Deer pulls Stag/Doe & ignores Boar/Rabbit;
+    //    Boar pulls Boar & ignores Stag/Doe/Rabbit; Rabbit ignores both.
+    {
+        auto stagSim = single(0, stagStart);
+        stagSim.autoTime = false;
+        stagSim.autoWeather = false;
+        stagSim.weather.wind = {};
+        stagSim.weather.rain = 0.f;
+        stagSim.weather.gust = 0.f;
+        require(stagSim.useLure(callOrigin, 1, true) == 0 && !stagSim.animals[0].lureActive,
+                "Stag wrongly reacted to Boar lure");
+
+        auto doeSim = single(1, stagStart);
+        doeSim.autoTime = false;
+        doeSim.autoWeather = false;
+        doeSim.weather.wind = {};
+        doeSim.weather.rain = 0.f;
+        doeSim.weather.gust = 0.f;
+        require(doeSim.useLure(callOrigin, 1, true) == 0 && !doeSim.animals[0].lureActive,
+                "Doe wrongly reacted to Boar lure");
+        require(doeSim.useLure(callOrigin, 0, false) == 1 && doeSim.animals[0].lureActive,
+                "Calm doe failed to react to matching Deer lure");
+
+        auto boarSim = single(2, stagStart);
+        boarSim.autoTime = false;
+        boarSim.autoWeather = false;
+        boarSim.weather.wind = {};
+        boarSim.weather.rain = 0.f;
+        boarSim.weather.gust = 0.f;
+        require(boarSim.useLure(callOrigin, 0, true) == 0 && !boarSim.animals[0].lureActive,
+                "Boar wrongly reacted to Deer lure");
+        require(boarSim.useLure(callOrigin, 1, false) == 1 && boarSim.animals[0].lureActive,
+                "Calm boar failed to react to matching Boar lure");
+
+        auto rabSim = single(3, stagStart);
+        rabSim.autoTime = false;
+        rabSim.autoWeather = false;
+        rabSim.weather.wind = {};
+        rabSim.weather.rain = 0.f;
+        rabSim.weather.gust = 0.f;
+        require(rabSim.useLure(callOrigin, 0, true) == 0 && rabSim.useLure(callOrigin, 1, true) == 0 &&
+                !rabSim.animals[0].lureActive,
+                "Rabbit wrongly reacted to Deer or Boar lure");
+    }
+
+    // 4. Rapid over-calling spam (>= 3 calls inside 20s) spikes suspicion & wariness instead of attracting.
+    {
+        auto sim = single(1, stagStart);
+        sim.autoTime = false;
+        sim.autoWeather = false;
+        sim.weather.wind = {};
+        sim.weather.rain = 0.f;
+        sim.weather.gust = 0.f;
+        auto& doe = sim.animals[0];
+        require(sim.useLure(callOrigin, 0, false) == 1 && doe.lureActive, "1st lure call failed");
+        require(sim.useLure(callOrigin, 0, false) == 1 && doe.lureActive, "2nd lure call failed");
+        float suspBefore = doe.suspicion;
+        require(sim.useLure(callOrigin, 0, false) == 1, "3rd spam call did not register");
+        require(!doe.lureActive && doe.waryTimer >= 20.f && doe.suspicion > suspBefore + 0.20f,
+                "Rapid lure spam failed to cancel attraction and raise wariness/suspicion");
+    }
+}
+
+void testPredatorsFoxAndBear() {
+    // 1. All 9 ammo loads tested against Fox (species 4) & Bear (species 5) pose-tracked anatomy
+    {
+        auto evalLoad = [](int species, const MeshHit& mh, AmmoType ammo, float distM) {
+            const auto& spec = ballisticSpec(ammo);
+            float v = spec.muzzleSpeed * std::exp(-spec.drag * distM);
+            float pen = effectivePenetrationCm(spec.penetrationCm, v, spec.muzzleSpeed);
+            return evaluateImpact(species, mh, {v, spec.massGrams, pen, spec.woundRadius / 0.055f, 0.80f});
+        };
+
+        // Bear broadside behind-the-shoulder vital shot (clears shoulder blade into Lungs & Heart)
+        MeshHit bearChest{};
+        bearChest.localEntry = {-0.38f, 0.70f, -0.15f};
+        bearChest.localDir = {1.f, 0.f, 0.f};
+        bearChest.bodyChordM = 0.76f;
+        bearChest.localExit = {0.38f, 0.70f, -0.15f};
+        bearChest.pose = fallbackAnatomyPose(5, 0, 0.f);
+
+        // Bear frontal/broadside cranium shot into Brain (Y=0.99, Z=-0.69)
+        MeshHit bearHead{};
+        bearHead.localEntry = {-0.14f, 0.99f, -0.69f};
+        bearHead.localDir = {1.f, 0.f, 0.f};
+        bearHead.bodyChordM = 0.28f;
+        bearHead.localExit = {0.14f, 0.99f, -0.69f};
+        bearHead.pose = fallbackAnatomyPose(5, 0, 0.f);
+
+        // Fox broadside thorax shot into Heart/Lungs (Y=0.25, Z=-0.17)
+        MeshHit foxChest{};
+        foxChest.localEntry = {-0.12f, 0.25f, -0.17f};
+        foxChest.localDir = {1.f, 0.f, 0.f};
+        foxChest.bodyChordM = 0.24f;
+        foxChest.localExit = {0.12f, 0.25f, -0.17f};
+        foxChest.pose = fallbackAnatomyPose(4, 0, 0.f);
+
+        // Heavy Bear-ranked loads penetrate cleanly into Bear Heart/Lungs AND Bear Brain
+        for (AmmoType heavy : {AmmoType::Rifle3030SP170, AmmoType::Rifle303SP180,
+                               AmmoType::Rifle303FMJ174, AmmoType::ShotgunSlug}) {
+            require(isEthicalAmmoForSpecies(heavy, 5), "Heavy bear load must be ethical for Bear");
+            TerminalResult rChest = evalLoad(5, bearChest, heavy, 35.f);
+            require(rChest.heartHit || rChest.leftLungHit || rChest.rightLungHit,
+                    "Bear-ranked heavy load failed to penetrate Bear thorax vitals");
+            TerminalResult rHead = evalLoad(5, bearHead, heavy, 25.f);
+            require(rHead.instantKill, "Bear-ranked heavy load failed to penetrate Bear cranium/brain at 25m");
+        }
+        // Light loads fail Bear ethics and fail to reach deep Bear Heart/Brain
+        for (AmmoType light : {AmmoType::ShotgunBird4, AmmoType::Rifle3030Sub}) {
+            require(!isEthicalAmmoForSpecies(light, 5), "Light load wrongly marked ethical for Bear");
+            TerminalResult rChest = evalLoad(5, bearChest, light, 25.f);
+            require(!rChest.heartHit, "Light load wrongly reached Bear heart through deep chest");
+            TerminalResult rHead = evalLoad(5, bearHead, light, 25.f);
+            require(!rHead.instantKill, "Light load wrongly penetrated thick Bear skull into brain");
+        }
+        // Fox-ranked loads are ethical for Fox and strike Fox vitals cleanly
+        for (AmmoType foxAmmo : {AmmoType::Rifle3030Sub, AmmoType::Rifle303FMJ174, AmmoType::ShotgunBuck00}) {
+            require(isEthicalAmmoForSpecies(foxAmmo, 4), "Fox-ranked load must be ethical for Red Fox");
+            TerminalResult rFox = evalLoad(4, foxChest, foxAmmo, 25.f);
+            require(rFox.heartHit || rFox.leftLungHit || rFox.rightLungHit,
+                    "Fox-ranked load failed to strike Fox thorax vitals");
+        }
+    }
+
+    // 2. Red Fox small-predator AI: stalks active Rabbit, Rabbit detects Fox (<16m) & bolts to warren; Fox never assaults player
+    {
+        Sim sim(6401, BearSpawnMode::None);
+        int foxCount = 0;
+        for (const auto& a : sim.animals) if (a.species == 4) ++foxCount;
+        require(foxCount == 3, "Expected 3 solitary Red Foxes in reserve");
+
+        sim.animals.clear();
+        sim.marks.clear();
+        sim.autoTime = false;
+        sim.autoWeather = false;
+        sim.hour = 6.5f;
+        sim.weather.wind = {};
+        sim.weather.rain = 0.f;
+
+        Vec3 base = ground(-180.f, -150.f);
+        Animal fox{};
+        fox.id = sim.nextAnimalId++;
+        fox.species = 4;
+        fox.p = fox.goal = fox.home = fox.forage = fox.nativeHome = fox.nativeForage = fox.progressOrigin = base;
+        fox.hunger = 0.7f;
+        fox.nerve = 1.f;
+        fox.vitality = 0.6f;
+
+        Animal rab{};
+        rab.id = sim.nextAnimalId++;
+        rab.species = 3;
+        rab.p = rab.goal = rab.forage = rab.nativeForage = rab.progressOrigin = ground(base.x + 19.f, base.z);
+        rab.home = rab.nativeHome = ground(base.x + 31.f, base.z);
+        rab.pause = 25.f;
+        rab.nerve = 1.f;
+        rab.vitality = 0.6f;
+        sim.animals = {fox, rab};
+
+        bool rabSpookedByFox = false;
+        bool rabHidAtWarren = false;
+        for (int i = 0; i < 240; ++i) {
+            sim.tick(0.25f, distantObserver, false, true);
+            const auto& r = sim.animals[1];
+            if (r.fear > 0.f || r.state == Run) rabSpookedByFox = true;
+            if (rabSpookedByFox && planar(r.p, r.home) < 1.2f && (r.state == LayDown || r.state == Rest)) {
+                rabHidAtWarren = true;
+                break;
+            }
+        }
+        require(rabSpookedByFox && rabHidAtWarren, "Rabbit failed to detect stalking Red Fox and retreat to warren");
+
+        // Fox confronted close by player flees and NEVER assaults or mauls player
+        Vec3 nearPlayer = ground(sim.animals[0].p.x - 8.f, sim.animals[0].p.z) + Vec3{0.f, 1.6f, 0.f};
+        for (int i = 0; i < 40; ++i) sim.tick(0.15f, nearPlayer, 2.4f, Stance::Standing);
+        require(!sim.playerMauled && !sim.bearAssaultActive && sim.animals[0].assaultState == AssaultState::None,
+                "Red Fox wrongly assaulted player");
+    }
+
+    // 3. Bear single-trophy cap, Free Roam non-guarantee, GuaranteedQuest & None modes
+    {
+        int freeRoamWithBear = 0;
+        for (std::uint32_t seed = 1001u; seed < 1031u; ++seed) {
+            Sim fr(seed, BearSpawnMode::RandomFreeRoam);
+            int bears = 0;
+            for (const auto& a : fr.animals) if (a.species == 5) ++bears;
+            require(bears <= 1, "RandomFreeRoam spawned more than 1 Brown Bear");
+            if (bears == 1) ++freeRoamWithBear;
+        }
+        require(freeRoamWithBear > 0 && freeRoamWithBear < 30,
+                "RandomFreeRoam Bear spawn must be probabilistic (neither 0% nor 100%)");
+
+        for (std::uint32_t seed : {101u, 202u, 303u, 404u}) {
+            Sim qSim(seed, BearSpawnMode::GuaranteedQuest);
+            int qBears = 0;
+            for (const auto& a : qSim.animals) if (a.species == 5) ++qBears;
+            require(qBears == 1, "GuaranteedQuest failed to spawn exactly 1 Brown Bear");
+
+            Sim nSim(seed, BearSpawnMode::None);
+            int nBears = 0;
+            for (const auto& a : nSim.animals) if (a.species == 5) ++nBears;
+            require(nBears == 0, "BearSpawnMode::None wrongly spawned a Brown Bear");
+        }
+    }
+
+    // 4. Bear Assault State Machine:
+    //    (A) Wounded provocation -> immediate Charge -> playerMauled
+    //    (B) Close Warning -> back away stands down vs stay close -> Charge -> playerMauled
+    //    (C) Lethal shot mid-charge stops assault cleanly (!playerMauled, !bearAssaultActive)
+    {
+        auto makeBearSim = [](Vec3 bearPos) {
+            Sim sim(6401, BearSpawnMode::None);
+            sim.animals.clear();
+            sim.marks.clear();
+            sim.autoTime = false;
+            sim.autoWeather = false;
+            sim.hour = 9.0f;
+            sim.weather.wind = {};
+            sim.weather.rain = 0.f;
+            Animal bear{};
+            bear.id = sim.nextAnimalId++;
+            bear.species = 5;
+            bear.p = bear.goal = bear.home = bear.forage = bear.nativeHome = bear.nativeForage = bear.progressOrigin = bearPos;
+            bear.yaw = 0.f;
+            bear.nerve = 1.1f;
+            bear.vitality = 0.85f;
+            bear.pause = 30.f;
+            sim.animals.push_back(bear);
+            return sim;
+        };
+
+        Vec3 bearStart = ground(-5.f, -20.f);
+        Vec3 hunterPos = ground(-5.f, -4.f) + Vec3{0.f, 1.6f, 0.f}; // 16m south of bear
+
+        // (A) Non-fatal hit provokes immediate charge & maul
+        {
+            Sim sim = makeBearSim(bearStart);
+            // Fire a light subsonic flesh shot into bear hip/flank to wound without instant-kill
+            Vec3 aimPos = bearStart + Vec3{0.20f, 0.65f, 0.35f};
+            Vec3 shotDelta = aimPos - hunterPos;
+            Vec3 shotDir = shotDelta * (1.f / iron::length(shotDelta));
+            sim.fireBallistic(hunterPos, shotDir, AmmoType::Rifle3030Sub, 0);
+            bool sawCharge = false, sawRoar = false;
+            for (int i = 0; i < 160 && !sim.playerMauled; ++i) {
+                sim.tick(0.05f, hunterPos, 0.f, Stance::Standing);
+                if (sim.bearAssaultActive || sim.animals[0].assaultState == AssaultState::Charging) sawCharge = true;
+                for (const auto& ev : sim.animalSounds)
+                    if (ev.species == 5 && ev.alarm) sawRoar = true;
+            }
+            require(sawCharge && sawRoar && sim.playerMauled,
+                    "Wounded Bear failed to roar, charge, and maul stationary hunter");
+        }
+
+        // (B) Uninjured close encounter -> Warning -> backing away stands down; staying close -> Charge -> maul
+        {
+            Sim sim = makeBearSim(bearStart);
+            Vec3 warnEye = ground(-5.f, -1.f) + Vec3{0.f, 1.6f, 0.f}; // 19m away
+            bool sawWarning = false, sawWoof = false;
+            for (int i = 0; i < 12; ++i) {
+                sim.tick(0.1f, warnEye, 1.8f, Stance::Standing);
+                if (sim.animals[0].assaultState == AssaultState::Warning) sawWarning = true;
+                for (const auto& ev : sim.animalSounds)
+                    if (ev.species == 5 && !ev.alarm) sawWoof = true;
+            }
+            require(sawWarning && sawWoof && !sim.playerMauled,
+                    "Close uninjured Bear failed to issue Warning woof before charging");
+
+            // Back away calmly past 30m -> Bear stands down
+            Vec3 safeEye = ground(-5.f, 14.f) + Vec3{0.f, 1.6f, 0.f}; // 34m away
+            for (int i = 0; i < 10; ++i) sim.tick(0.1f, safeEye, 1.5f, Stance::Standing);
+            require(sim.animals[0].assaultState == AssaultState::None && !sim.playerMauled,
+                    "Bear failed to stand down when hunter backed away past 28m");
+
+            // Now hold ground face-to-face at 19m past warning duration -> commits to Charge & mauls
+            Sim sim2 = makeBearSim(bearStart);
+            sim2.animals[0].yaw = iron::pi; // facing +Z directly toward hunter at 19m
+            bool sawWarn2 = false, sawCharge2 = false;
+            for (int i = 0; i < 180 && !sim2.playerMauled; ++i) {
+                sim2.tick(0.05f, warnEye, 0.f, Stance::Standing);
+                if (sim2.animals[0].assaultState == AssaultState::Warning) sawWarn2 = true;
+                if (sim2.animals[0].assaultState == AssaultState::Charging) sawCharge2 = true;
+            }
+            require(sawWarn2 && sawCharge2 && sim2.playerMauled,
+                    "Cornered Bear failed to escalate Warning to Charge and maul");
+        }
+
+        // (C) Lethal shot mid-charge stops assault cleanly (!playerMauled, !bearAssaultActive)
+        {
+            Sim sim = makeBearSim(bearStart);
+            auto& bear = sim.animals[0];
+            bear.assaultState = AssaultState::Charging;
+            bear.assaultTimer = 15.f;
+            sim.tick(0.05f, hunterPos, 0.f, Stance::Standing);
+            require(sim.bearAssaultActive && !sim.playerMauled, "Bear should be actively charging");
+
+            // Place lethal .303 180gr SP straight into charging Bear's brain/head
+            Vec3 brainWorld = bear.p + Vec3{0.f, 0.99f, 0.69f}; // bear yaw faces +Z toward hunter
+            // Direct anatomy contact ensures exact head hit regardless of heading
+            sim.anatomyContact = [](const Animal& a, Vec3 from, Vec3 to) -> std::optional<MeshHit> {
+                (void)a;
+                Vec3 d = to - from;
+                float len = iron::length(d);
+                if (len < 1e-4f) return std::nullopt;
+                MeshHit mh{};
+                mh.tEnter = 0.5f;
+                mh.tExit = 0.6f;
+                mh.localEntry = {-0.14f, 0.99f, -0.69f};
+                mh.localDir = {1.f, 0.f, 0.f};
+                mh.bodyChordM = 0.28f;
+                mh.localExit = {0.14f, 0.99f, -0.69f};
+                mh.pose = fallbackAnatomyPose(5, int(a.state), a.time);
+                return mh;
+            };
+            Vec3 headDelta = brainWorld - hunterPos;
+            sim.fireBallistic(hunterPos, headDelta * (1.f / iron::length(headDelta)), AmmoType::Rifle303SP180, 1);
+            for (int i = 0; i < 20; ++i) sim.tick(0.05f, hunterPos, 0.f, Stance::Standing);
+            require(sim.animals[0].state == Fall && !sim.bearAssaultActive && !sim.playerMauled,
+                    "Lethal shot mid-charge failed to stop Bear assault cleanly");
+        }
+    }
+
+    // 5. Quest-aware Map Markings: Fox Quest Circle, Bear Quest VagueCross (stationary) & Free-Roam Bear Exclusion
+    {
+        // (a) Free Roam & non-Bear quest emit ZERO Bear zones even when a Bear is alive on the reserve
+        Sim qSim(6401, BearSpawnMode::GuaranteedQuest);
+        auto zones = qSim.gameZones();
+        require(!zones.empty(), "Expected habitat zones in reserve");
+        for (const auto& z : zones) {
+            require(z.species != 5, "Brown Bear MUST NEVER appear in Sim::gameZones() without Bear quest");
+        }
+        qSim.startQuest(generateFreeRoamOffer(6401u));
+        for (const auto& z : qSim.gameZones()) {
+            require(z.species != 5, "Free Roam wrongly emitted a Bear map marker");
+        }
+        qSim.startQuest({"TROPHY STAG", {0, -1}, {1, 0}, 1, 240, false});
+        for (const auto& z : qSim.gameZones()) {
+            require(z.species != 5, "Non-Bear quest wrongly emitted a Bear map marker");
+        }
+
+        // (b) Active Red Fox quest guarantees at least one FOX Circle zone on the full reserve map
+        qSim.startQuest({"RED FOX STALK", {4, -1}, {1, 0}, 1, 200, false});
+        auto foxQuestZones = qSim.gameZones();
+        bool hasFoxCircle = std::any_of(foxQuestZones.begin(), foxQuestZones.end(), [](const GameZone& z) {
+            return z.species == 4 && z.markKind == ZoneMarkKind::Circle;
+        });
+        require(hasFoxCircle, "Active Red Fox quest failed to guarantee a FOX circle on Sim::gameZones()");
+
+        // (c) Active Bear quest emits a stationary VagueCross offset 35..65m from bear.nativeHome (NEVER tracks live a.p)
+        qSim.startQuest({"APEX TROPHY", {5, -1}, {1, 0}, 1, 450, false});
+        Animal* bearPtr = nullptr;
+        for (auto& a : qSim.animals) if (a.species == 5) { bearPtr = &a; break; }
+        require(bearPtr != nullptr, "Expected live Bear in GuaranteedQuest reserve");
+        auto bearZones1 = qSim.gameZones();
+        GameZone cross1{};
+        int bearMarkCount = 0;
+        for (const auto& z : bearZones1) {
+            if (z.species == 5) {
+                ++bearMarkCount;
+                cross1 = z;
+            }
+        }
+        require(bearMarkCount == 1 && cross1.markKind == ZoneMarkKind::VagueCross,
+                "Active Bear quest must emit exactly one VagueCross Bear marker");
+        float dFromHome = std::hypot(cross1.x - bearPtr->nativeHome.x, cross1.z - bearPtr->nativeHome.z);
+        require(dFromHome >= 30.f && dFromHome <= 70.f,
+                "Bear VagueCross marker was not broadly offset (~35..65m) from bear.nativeHome");
+        // Move live bear 120m away -> VagueCross coordinates MUST stay completely stationary!
+        bearPtr->p = ground(std::clamp(bearPtr->p.x + 120.f, -500.f, 500.f), bearPtr->p.z);
+        bearPtr->forage = bearPtr->p;
+        auto bearZones2 = qSim.gameZones();
+        GameZone cross2{};
+        for (const auto& z : bearZones2) if (z.species == 5) cross2 = z;
+        require(std::abs(cross2.x - cross1.x) < 1e-3f && std::abs(cross2.z - cross1.z) < 1e-3f,
+                "Bear VagueCross marker wrongly live-tracked moving bear instead of anchoring to nativeHome");
+
+        // Bear-only reserve without Bear quest still produces ZERO zones
+        Sim bearOnly(6401, BearSpawnMode::GuaranteedQuest);
+        std::erase_if(bearOnly.animals, [](const Animal& a) { return a.species != 5; });
+        require(bearOnly.animals.size() == 1 && bearOnly.gameZones().empty(),
+                "Bear-only reserve without Bear quest wrongly produced a map GameZone");
+
+        // Fox-only reserve produces Fox (species 4) map zone
+        Sim foxOnly(6401, BearSpawnMode::None);
+        std::erase_if(foxOnly.animals, [](const Animal& a) { return a.species != 4; });
+        auto foxZones = foxOnly.gameZones();
+        require(!foxZones.empty() && std::all_of(foxZones.begin(), foxZones.end(),
+                [](const GameZone& z) { return z.species == 4; }),
+                "Red Fox failed to appear in Sim::gameZones()");
+    }
+
+    // 6. Master Quest Gating: 0 Bear quests when !masterUnlocked across 100 seeds; Master ALWAYS gets Bear quest
+    {
+        bool sawFoxRegular = false;
+        for (std::uint32_t seed = 1u; seed <= 100u; ++seed) {
+            auto offers = generateQuestOffers(seed, false);
+            require(offers.size() == 3, "Non-master generateQuestOffers must return 3 offers");
+            for (const auto& q : offers) {
+                for (int i = 0; i < q.objectiveCount; ++i) {
+                    require(q.targetSpecies[i] != 5, "Non-master hunter was wrongly offered a Bear quest");
+                    if (q.targetSpecies[i] == 4) sawFoxRegular = true;
+                }
+            }
+        }
+        require(sawFoxRegular, "Regular quest pool never offered a Red Fox contract across 100 seeds");
+
+        for (std::uint32_t seed = 1u; seed <= 20u; ++seed) {
+            auto offers = generateQuestOffers(seed, true, false);
+            require(offers.size() == 3, "Master generateQuestOffers must return 3 offers");
+            bool hasBear = false;
+            bool hasAdverseNonBear = false;
+            for (const auto& q : offers) {
+                bool qBear = false;
+                for (int i = 0; i < q.objectiveCount; ++i) {
+                    if (q.targetSpecies[i] == 5) qBear = true;
+                }
+                if (qBear) hasBear = true;
+                else if (q.adverseConditions) hasAdverseNonBear = true;
+            }
+            require(hasBear, "Master hunter (before Bear completion) was not offered pinned Brown Bear quest");
+            require(hasAdverseNonBear, "Master hunter (before Bear completion) lacked higher-reward adverse non-Bear quest");
+        }
+    }
+
+    // 7. Randomized Free Roam conditions, Sim::applyConditions, Adverse High-Reward & Post-Bear Rotation
+    {
+        // Free Roam randomizes startHour (05:30..19:30) and WeatherPreset across seeds
+        std::set<int> frPresets;
+        float minH = 24.f, maxH = 0.f;
+        for (std::uint32_t seed = 100u; seed < 140u; ++seed) {
+            auto fr = generateFreeRoamOffer(seed);
+            require(fr.freeRoam && fr.startHour >= 5.49f && fr.startHour <= 19.51f,
+                    "generateFreeRoamOffer out-of-range hour or not freeRoam");
+            frPresets.insert(static_cast<int>(fr.weatherPreset));
+            minH = std::min(minH, fr.startHour);
+            maxH = std::max(maxH, fr.startHour);
+        }
+        require(frPresets.size() >= 4 && (maxH - minH) >= 6.f,
+                "generateFreeRoamOffer failed to diversify weather presets and start hours");
+
+        // Sim::applyConditions sets exact hour, locks autoTime/autoWeather, and applies weather physics
+        {
+            Sim cSim(6401, BearSpawnMode::None);
+            cSim.applyConditions(13.25f, WeatherPreset::HeavyRain);
+            require(!cSim.autoTime && !cSim.autoWeather && std::abs(cSim.hour - 13.25f) < 0.01f &&
+                    cSim.weather.rain > 0.45f, "Sim::applyConditions failed for HeavyRain");
+            cSim.applyConditions(10.0f, WeatherPreset::ClearFair);
+            require(std::abs(cSim.hour - 10.0f) < 0.01f && cSim.weather.rain < 0.01f && cSim.weather.fog < 0.02f,
+                    "Sim::applyConditions failed for ClearFair");
+            cSim.applyConditions(7.0f, WeatherPreset::DenseFog);
+            require(cSim.weather.fog > 0.45f && cSim.weather.rain < 0.01f,
+                    "Sim::applyConditions failed for DenseFog");
+        }
+
+        // Non-Master always gets 2 regular species-ideal (!adverseConditions, fair weather) + 1 adverse high-reward
+        for (std::uint32_t seed = 1u; seed <= 30u; ++seed) {
+            auto offers = generateQuestOffers(seed, false, false);
+            require(offers.size() == 3, "Non-master offers size != 3");
+            require(!offers[0].adverseConditions && !isAdverseWeather(offers[0].weatherPreset) &&
+                    !offers[1].adverseConditions && !isAdverseWeather(offers[1].weatherPreset),
+                    "Regular non-Master quest slots wrongly assigned adverse weather");
+            require(offers[2].adverseConditions && isAdverseWeather(offers[2].weatherPreset) &&
+                    offers[2].rewardBonus >= 290,
+                    "Non-Master Slot 2 failed to provide guaranteed higher-reward adverse non-Bear quest");
+        }
+
+        // Post-completion Bear rotation (masterUnlocked=true, bearQuestCompleted=true):
+        // Bear rotates organically into Slot 2 (appears on > 0 and < 40 of 40 seeds),
+        // with adverse non-Bear high-reward quests on the remaining seeds!
+        int postBearCount = 0, postAdverseNonBearCount = 0;
+        for (std::uint32_t seed = 500u; seed < 540u; ++seed) {
+            auto offers = generateQuestOffers(seed, true, true);
+            require(offers.size() == 3, "Post-Bear Master offers size != 3");
+            require(!offers[0].adverseConditions && !isAdverseWeather(offers[0].weatherPreset) &&
+                    !offers[1].adverseConditions && !isAdverseWeather(offers[1].weatherPreset),
+                    "Post-Bear regular slots wrongly assigned adverse weather");
+            require(offers[2].adverseConditions && isAdverseWeather(offers[2].weatherPreset),
+                    "Post-Bear Slot 2 must be an adverse high-reward rotation contract");
+            bool slot2Bear = (offers[2].objectiveCount >= 1 && offers[2].targetSpecies[0] == 5);
+            if (slot2Bear) ++postBearCount;
+            else ++postAdverseNonBearCount;
+        }
+        require(postBearCount > 0 && postBearCount < 40 && postAdverseNonBearCount > 0,
+                "Post-completion Bear quest failed to rotate organically with adverse non-Bear high-reward quests");
+    }
+}
 }
 int testSimulation() {
     try {
-        testNeeds();testBankTrip();testPerception();testInjury();testModelContact();testRegionalRanges();testDensityAndSpacing();testSeasonalGroups();testClotting();testWindAndWeather();testHearingAndHerd();testTreeOcclusion();testTerrainOcclusion();testBallisticsProfiles();testAnatomyOrgans();testStaticTimeAndWeather();testWeaponZeroing();testBrushFootstepsAndStartle();testStanceStealth();testWildlifeSignsAndInspection();testSaveLoadAndStats();testWaterWading();testAnimalCallsAndGameZones();testRealisticSensesAndRelocation();testNeedsMigrationAndWarmupTracks();testCreekAudioStartClearAndDoeTrails();testLandmarksAndSleepLifecycle();testTerrainSlideUnstuckAndFovTracking();testSleepStabilityWoundedTrailsAndEmigration();testBoarFlightAlarmSpamWeatherAndBlinds();testBushAudioIntermittentTrailsRangeAndEthics();testQuestAndAmmoBalance();testRiverCrossingAndSlowWading();
-        std::cout<<"Wildlife ranges, perception, weathering, navigation, contact, ballistics, anatomy, stealth, sign, stats, save/load, wading, calls, ecology and recovery checks passed.\n";
+        testNeeds();testBankTrip();testPerception();testInjury();testModelContact();testRegionalRanges();testDensityAndSpacing();testSeasonalGroups();testClotting();testWindAndWeather();testHearingAndHerd();testTreeOcclusion();testTerrainOcclusion();testBallisticsProfiles();testAnatomyOrgans();testStaticTimeAndWeather();testWeaponZeroing();testBrushFootstepsAndStartle();testStanceStealth();testWildlifeSignsAndInspection();testSaveLoadAndStats();testWaterWading();testAnimalCallsAndGameZones();testRealisticSensesAndRelocation();testNeedsMigrationAndWarmupTracks();testCreekAudioStartClearAndDoeTrails();testLandmarksAndSleepLifecycle();testTerrainSlideUnstuckAndFovTracking();testSleepStabilityWoundedTrailsAndEmigration();testBoarFlightAlarmSpamWeatherAndBlinds();testBushAudioIntermittentTrailsRangeAndEthics();testQuestAndAmmoBalance();testRiverCrossingAndSlowWading();testHuntingLureAI();testPredatorsFoxAndBear();
+        std::cout<<"Wildlife ranges, perception, weathering, navigation, contact, ballistics, anatomy, stealth, sign, stats, save/load, wading, calls, ecology, predators and recovery checks passed.\n";
         return 0;
     } catch(const std::exception& e) {
         std::cerr<<"Simulation check failed: "<<e.what()<<"\n";

@@ -596,6 +596,8 @@ std::string BinocularsLogic::formatSignTitle(const SignInspection& info) {
         case 1: sp = "DOE"; break;
         case 2: sp = "BOAR"; break;
         case 3: sp = "RABBIT"; break;
+        case 4: sp = "FOX"; break;
+        case 5: sp = "BEAR"; break;
         default: sp = "GAME"; break;
     }
     std::string kindStr;

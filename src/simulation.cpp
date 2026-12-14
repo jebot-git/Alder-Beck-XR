@@ -14,10 +14,12 @@ float roll(std::mt19937& rng, float lo, float hi) {
 }
 struct Traits { float walk, run, stride; Vec3 shape; };
 const Traits traits[] = {
-    {1.1f, 5.f, 1.1f, {.34f, .65f, .82f}},
-    {1.15f, 5.4f, .94f, {.30f, .58f, .72f}},
-    {.85f, 4.f, .70f, {.36f, .42f, .67f}},
-    {.68f, 3.8f, .34f, {.15f, .19f, .29f}}
+    {1.1f,  5.0f, 1.10f, {.34f, .65f, .82f}}, // 0: Red Stag
+    {1.15f, 5.4f, 0.94f, {.30f, .58f, .72f}}, // 1: Red Hind (Doe)
+    {0.85f, 4.0f, 0.70f, {.36f, .42f, .67f}}, // 2: Wild Boar
+    {0.68f, 3.8f, 0.34f, {.15f, .19f, .29f}}, // 3: Rabbit
+    {1.25f, 6.2f, 0.52f, {.14f, .24f, .44f}}, // 4: Red Fox
+    {1.05f, 7.6f, 1.15f, {.42f, .60f, .96f}}  // 5: Brown Bear
 };
 Vec3 surface(float x, float z) { return {x, vhunt::groundHeight(x, z), z}; }
 float dot(Vec3 a, Vec3 b) { return a.x * b.x + a.y * b.y + a.z * b.z; }
@@ -148,7 +150,7 @@ std::optional<MeshHit> fallbackContact(Vec3 from, Vec3 to, const Animal& a) {
     return std::nullopt;
 }
 
-bool speciesCanWade(int species) { return species >= 0 && species <= 2; }
+bool speciesCanWade(int species) { return species >= 0 && species <= 5 && species != 3; }
 
 bool clearGround(Vec3 from, Vec3 to, bool canWade = false) {
     const float distance = planar(from, to);
@@ -331,8 +333,8 @@ bool navigate(Animal& a, Vec3 goal) {
     return false;
 }
 float bodySpace(int species) {
-    constexpr float radii[] = {.95f, .84f, .78f, .30f};
-    return radii[species];
+    constexpr float radii[6] = {.95f, .84f, .78f, .30f, .42f, 1.12f};
+    return radii[std::clamp(species, 0, 5)];
 }
 
 class AnimalSpace {
@@ -391,8 +393,8 @@ float groundTrackChance(Vec3 p, int species, const Weather& w) {
     float slopeSteep = saturate((.95f - vhunt::groundNormal(p.x, p.z).y) / .14f);
     float wetBoost = std::max(w.rain * .85f, w.wetness * .65f);
     float softness = std::clamp(.22f + .26f * meadow + .68f * mud + .52f * wetBoost - .12f * slopeSteep, .14f, 1.f);
-    static constexpr float spWeight[4] = {1.00f, .72f, .96f, .48f};
-    float chance = softness * spWeight[std::clamp(species, 0, 3)];
+    static constexpr float spWeight[6] = {1.00f, .72f, .96f, .48f, .58f, 1.15f};
+    float chance = softness * spWeight[std::clamp(species, 0, 5)];
     // Mud & wet ground preserve near-continuous prints; dry uplands cluster 2-5 prints separated by 6-20m gaps.
     if (softness > .72f) return std::min(1.f, chance);
     float patch = .5f + .5f * std::sin(p.x * .27f + p.z * .19f + 1.1f * std::sin(p.z * .11f - p.x * .08f));
@@ -483,21 +485,24 @@ void move(Animal& a, float speed, float dt, std::vector<Mark>& marks, AnimalSpac
         float bDens = inWaterNow ? 0.f : vhunt::bushDensity(a.p.x, a.p.z);
         if (bDens > .1f && a.bushSoundTimer <= 0.f) {
             bool running = (a.state == Run);
+            const bool heavyBody = (a.species <= 2 || a.species == 5);
             if (planar(a.p, eye) < 65.f) {
-                bool snap = (a.species <= 2) && (roll(rng, 0.f, 1.f) < (running ? .32f : .12f));
-                float amp = std::clamp(bDens * (running ? .95f : .55f) * (a.species == 3 ? .55f : 1.f), .20f, 1.f);
+                bool snap = heavyBody && (roll(rng, 0.f, 1.f) < (running ? .32f : .12f));
+                float spAmp = (a.species == 3) ? .55f : (a.species == 4) ? .68f : (a.species == 5) ? 1.25f : 1.f;
+                float amp = std::clamp(bDens * (running ? .95f : .55f) * spAmp, .20f, 1.f);
                 brushEvents.push_back({a.p, amp, snap, true, true});
             }
-            if (a.species <= 2 && a.twigCooldown <= 0.f) {
+            if (heavyBody && a.twigCooldown <= 0.f) {
                 marks.push_back({a.p, a.yaw, 0.f, a.species, false, 0.f, BloodKind::LightFlesh, SignKind::BrokenTwig, false, 1.f, a.id});
                 a.twigCooldown = roll(rng, running ? 3.5f : 7.f, running ? 7.f : 15.f);
             }
             a.bushSoundTimer = running ? .45f : .85f;
         }
-        float spacing = (a.species == 3) ? 1.02f : traits[a.species].stride;
+        float spacing = (a.species == 3) ? 1.02f : traits[std::clamp(a.species, 0, 5)].stride;
         for (float along = spacing - a.stride; along <= step; along += spacing) {
             Vec3 foot = start + delta * along;
-            float offset = a.species == 3 ? 0.f : (a.leftStep ? .07f : -.07f);
+            float sideMag = (a.species == 3) ? 0.f : (a.species == 4) ? .035f : (a.species == 5) ? .14f : .07f;
+            float offset = a.leftStep ? sideMag : -sideMag;
             foot = surface(foot.x + std::cos(a.yaw) * offset, foot.z - std::sin(a.yaw) * offset);
             if (!vhunt::inWater(foot.x, foot.z)) {
                 float chance = groundTrackChance(foot, a.species, weather);
@@ -554,6 +559,8 @@ void move(Animal& a, float speed, float dt, std::vector<Mark>& marks, AnimalSpac
 bool restPeriod(int species, float hour) {
     if (species == 2) return hour >= 8 && hour < 18;
     if (species == 3) return (hour >= 9 && hour < 16) || (hour >= 1 && hour < 4);
+    if (species == 4) return hour >= 10.5f && hour < 16.5f;
+    if (species == 5) return (hour >= 11.5f && hour < 15.f) || (hour >= 1.f && hour < 4.5f);
     return (hour >= 10 && hour < 16) || (hour >= 0 && hour < 4);
 }
 void planActivity(Animal& a, State intent, std::mt19937& rng, const AnimalSpace& space, const std::vector<Animal>& animals) {
@@ -584,7 +591,7 @@ void planActivity(Animal& a, State intent, std::mt19937& rng, const AnimalSpace&
                 }
             }
         }
-        float radius = a.species == 3 ? 5.f : a.species == 2 ? 10.f : 11.f;
+        float radius = (a.species == 3) ? 5.f : (a.species == 4) ? 9.f : (a.species == 2) ? 10.f : 11.f;
         for (int i = 0; i < 8 && !found; ++i) {
             float x = center.x + roll(rng, -radius, radius), z = center.z + roll(rng, -radius, radius);
             Vec3 p = surface(x, z);
@@ -682,10 +689,12 @@ void flee(Animal& a, Vec3 threatPos, float dt, std::vector<Mark>& marks, AnimalS
 struct Senses { float sight, hearing, scent, reaction; };
 // Realistic hunting detection ranges (standing clear daylight / brisk walk / direct downwind plume).
 constexpr Senses senses[] = {
-    {110.f, 62.f, 150.f, 1.8f}, // Stag
-    {100.f, 58.f, 145.f, 2.1f}, // Doe
-    { 68.f, 52.f, 155.f, 1.6f}, // Boar
-    { 46.f, 44.f, 110.f, 2.8f}  // Rabbit
+    {110.f, 62.f, 150.f, 1.8f}, // 0: Stag
+    {100.f, 58.f, 145.f, 2.1f}, // 1: Doe
+    { 68.f, 52.f, 155.f, 1.6f}, // 2: Boar
+    { 46.f, 44.f, 110.f, 2.8f}, // 3: Rabbit
+    { 92.f, 74.f, 140.f, 2.5f}, // 4: Red Fox
+    { 72.f, 66.f, 185.f, 1.5f}  // 5: Brown Bear
 };
 
 void sampleUndergrowth(Vec3 foot, const std::vector<Mark>& marks, float& brushDensity, float& twigRisk) {
@@ -721,11 +730,11 @@ void sampleUndergrowth(Vec3 foot, const std::vector<Mark>& marks, float& brushDe
 
 float evidence(const Animal& a, Vec3 observer, float moveSpeed, Stance stance, const Weather& w,
                float noise, float noiseRadius, float brushNoise, float brushNoiseRange, float playerCover) {
-    const auto& skill = senses[a.species];
+    const auto& skill = senses[std::clamp(a.species, 0, 5)];
     Vec3 offset = observer - a.p;
     float dist = std::max(.01f, planar(observer, a.p));
     if (noise > 0 && dist < noiseRadius * (1.f - .18f * w.rain)) return 3.f;
-    if (dist > 165.f) return 0;
+    if (dist > 200.f) return 0;
     Vec3 unit{offset.x / dist, 0, offset.z / dist};
     const float stanceHear = (stance == Stance::Prone) ? .18f
                            : (stance == Stance::Crouching) ? .40f
@@ -797,17 +806,17 @@ void pruneMarks(std::vector<Mark>& marks, std::uint32_t trackedAnimalId, const s
     };
     std::erase_if(marks, [&](const Mark& m) { return m.age + m.weathering > markLifetime(m, isProtected(m)); });
     constexpr int kMaxPerSpecies = 450;
-    std::array<int, 4> counts{};
+    std::array<int, 6> counts{};
     for (const auto& m : marks) {
-        if (!isProtected(m)) counts[std::clamp(m.species, 0, 3)]++;
+        if (!isProtected(m)) counts[std::clamp(m.species, 0, 5)]++;
     }
-    for (int sp = 0; sp < 4; ++sp) {
+    for (int sp = 0; sp < 6; ++sp) {
         int excess = counts[sp] - kMaxPerSpecies;
         if (excess <= 0) continue;
         // Evict oldest non-protected, non-blood footprints of this species first.
         std::erase_if(marks, [&](const Mark& m) {
             if (excess <= 0) return false;
-            if (!isProtected(m) && std::clamp(m.species, 0, 3) == sp && !m.blood && m.kind == SignKind::Footprint) {
+            if (!isProtected(m) && std::clamp(m.species, 0, 5) == sp && !m.blood && m.kind == SignKind::Footprint) {
                 --excess;
                 return true;
             }
@@ -816,7 +825,7 @@ void pruneMarks(std::vector<Mark>& marks, std::uint32_t trackedAnimalId, const s
         if (excess > 0) {
             std::erase_if(marks, [&](const Mark& m) {
                 if (excess <= 0) return false;
-                if (!isProtected(m) && std::clamp(m.species, 0, 3) == sp && !m.blood) {
+                if (!isProtected(m) && std::clamp(m.species, 0, 5) == sp && !m.blood) {
                     --excess;
                     return true;
                 }
@@ -824,8 +833,8 @@ void pruneMarks(std::vector<Mark>& marks, std::uint32_t trackedAnimalId, const s
             });
         }
     }
-    if (marks.size() > 1800) {
-        int over = int(marks.size()) - 1800;
+    if (marks.size() > 2400) {
+        int over = int(marks.size()) - 2400;
         std::erase_if(marks, [&](const Mark& m) {
             if (over <= 0) return false;
             if (!isProtected(m)) {
@@ -842,7 +851,7 @@ void seedTracksForAnimal(const Animal& a, std::vector<Mark>& marks, std::mt19937
     Vec3 to = a.p;
     float dist = planar(from, to);
     if (vhunt::walkable(from.x, from.z)) {
-        float bedScale = (a.species == 3) ? .45f : (a.species == 2) ? .90f : 1.10f;
+        float bedScale = (a.species == 3) ? .45f : (a.species == 4) ? .58f : (a.species == 2) ? .90f : (a.species == 5) ? 1.35f : 1.10f;
         marks.push_back({from, a.yaw, roll(rng, 35.f, 125.f), a.species, false, 0.f,
                          BloodKind::LightFlesh, SignKind::Bed, false, bedScale, a.id});
     }
@@ -860,7 +869,7 @@ void seedTracksForAnimal(const Animal& a, std::vector<Mark>& marks, std::mt19937
             if (s == steps / 2) {
                 marks.push_back({pt, trailYaw, age + 4.f, a.species, false, 0.f,
                                  BloodKind::LightFlesh, SignKind::Droppings, false, 1.f, a.id});
-            } else if (a.species <= 2 && s == steps) {
+            } else if ((a.species <= 2 || a.species == 5) && s == steps) {
                 marks.push_back({pt, trailYaw, age + 2.f, a.species, false, 0.f,
                                  BloodKind::LightFlesh, SignKind::BrokenTwig, false, 1.f, a.id});
             }
@@ -1045,7 +1054,7 @@ Vec3 pickBoundaryExit(const Animal& a, Vec3 threat) {
 }
 
 void triggerEmigration(Animal& a, std::vector<Animal>& animals) {
-    if (a.woundedByPlayer || a.trauma > .05f || a.emigrating) return;
+    if (a.species == 5 || a.woundedByPlayer || a.trauma > .05f || a.emigrating) return;
     Vec3 exitPt = pickBoundaryExit(a, a.threat);
     auto markEmigrating = [&](Animal& target) {
         target.panic = std::max(target.panic, 1.f);
@@ -1072,6 +1081,7 @@ void triggerEmigration(Animal& a, std::vector<Animal>& animals) {
 
 void spawnImmigrantPack(const PendingPack& pack, Vec3 eye, std::vector<Animal>& animals,
                         std::uint32_t& nextAnimalId, std::mt19937& rng) {
+    if (pack.species == 5) return; // Solitary trophy Brown Bear never immigrates/re-spawns.
     std::array<int, 3> candEdges{};
     int nCand = 0;
     for (int e = 0; e < 4; ++e) if (e != pack.departedEdge) candEdges[nCand++] = e;
@@ -1126,9 +1136,9 @@ void spawnImmigrantPack(const PendingPack& pack, Vec3 eye, std::vector<Animal>& 
     int maxGroup = 0;
     for (const auto& existing : animals) maxGroup = std::max(maxGroup, std::max(existing.group, existing.natalGroup));
     int packGroup = (pack.count > 1) ? (maxGroup + 1) : 0;
-    int sp = std::clamp(pack.species, 0, 3);
+    int sp = std::clamp(pack.species, 0, 4);
     int nSpawn = std::clamp(pack.count, 1, 6);
-    float coverDist = (sp == 3) ? 8.f : (sp == 2) ? 22.f : 18.f;
+    float coverDist = (sp == 3) ? 8.f : (sp == 4) ? 14.f : (sp == 2) ? 22.f : 18.f;
 
     for (int i = 0; i < nSpawn; ++i) {
         Animal a{};
@@ -1191,6 +1201,8 @@ const char* speciesName(int species) {
         case 1: return "Red Hind";
         case 2: return "Wild Boar";
         case 3: return "Rabbit";
+        case 4: return "Red Fox";
+        case 5: return "Brown Bear";
         default: return "Wildlife";
     }
 }
@@ -1296,7 +1308,110 @@ void Sim::fireBallistic(Vec3 muzzlePos, Vec3 muzzleDir, AmmoType ammo, int gear)
     }
 }
 
-Sim::Sim(std::uint32_t seed, int day) : rng(seed) {
+int Sim::useLure(Vec3 origin, int lureType, bool cupped) {
+    const int mode = std::clamp(lureType, 0, 1);
+    const bool rutSeason = (yearDay >= 252 && yearDay < 307);
+    const float windSpd = planar({}, weather.wind);
+    const float weatherScale = std::max(.30f, (1.f - .35f * weather.rain) * (1.f - .18f * weather.gust));
+    const float cupScale = cupped ? 1.15f : 1.f;
+    int reacted = 0;
+
+    for (auto& a : animals) {
+        if (a.state == Fall || a.state == Hurt || a.state == Run || a.recovered ||
+            a.woundedByPlayer || a.trauma > .05f || a.fear > 0.f || a.emigrating ||
+            a.suspicion > .55f * a.nerve) {
+            continue;
+        }
+        float baseReach = 0.f;
+        if (mode == 0 && (a.species == 0 || a.species == 1)) {
+            baseReach = 150.f;
+            if (rutSeason || a.mateNeed > .45f) baseReach *= 1.15f;
+        } else if (mode == 1 && a.species == 2) {
+            baseReach = 120.f;
+        } else {
+            continue;
+        }
+
+        const float dist = planar(origin, a.p);
+        float reach = baseReach * cupScale * weatherScale;
+        if (windSpd > .25f && dist > .5f) {
+            Vec3 toA{(a.p.x - origin.x) / dist, 0.f, (a.p.z - origin.z) / dist};
+            float align = (toA.x * weather.wind.x + toA.z * weather.wind.z) / windSpd;
+            float windFactor = 1.f + (align >= 0.f ? .25f * align : .20f * align) * saturate(windSpd / 2.5f);
+            reach *= windFactor;
+        }
+        Vec3 earPos = a.p + Vec3{0.f, traits[a.species].shape.y * 1.4f, 0.f};
+        if (!clearSight(origin + Vec3{0.f, .20f, 0.f}, earPos)) {
+            reach *= .55f;
+        }
+        if (dist > reach) continue;
+
+        ++reacted;
+        if (a.lureDecayTimer <= 0.f) a.lureHeardCount = 0;
+        a.lureHeardCount += 1;
+        a.lureDecayTimer = 25.f;
+
+        // Over-calling spam (>= 3 calls within ~20-25s) or calling when game is already < 20m away
+        // spikes suspicion & wariness instead of attracting.
+        if (a.lureHeardCount >= 3 || dist < 20.f) {
+            a.lureActive = false;
+            a.lureTimer = 0.f;
+            a.waryTimer = std::max(a.waryTimer, 22.f);
+            a.suspicion = std::min(1.5f * a.nerve, a.suspicion + (dist < 20.f ? .45f : .35f) * a.nerve);
+            a.threat = origin;
+            if (a.state != Rest && a.state != LayDown && a.state != GetUp) {
+                state(a, Alert);
+                a.route.clear();
+                a.vigilance = roll(rng, 2.5f, 4.5f);
+                a.yaw = std::atan2(a.p.x - origin.x, a.p.z - origin.z);
+            }
+            continue;
+        }
+
+        // Choose a natural investigation point 14..22m short of origin (never walks onto the player).
+        float stopDist = roll(rng, 14.f, 22.f);
+        float dirAng = std::atan2(a.p.z - origin.z, a.p.x - origin.x) + roll(rng, -.18f, .18f);
+        constexpr float margin = 6.f;
+        Vec3 rawTarget{
+            std::clamp(origin.x + stopDist * std::cos(dirAng), margin - vhunt::playLimit, vhunt::playLimit - margin),
+            0.f,
+            std::clamp(origin.z + stopDist * std::sin(dirAng), margin - vhunt::playLimit, vhunt::playLimit - margin)
+        };
+        Vec3 targetPt = nearbyGround(rawTarget);
+        if (planar(targetPt, origin) < 12.f) {
+            Vec3 backOff{
+                std::clamp(origin.x + 18.f * std::cos(dirAng), margin - vhunt::playLimit, vhunt::playLimit - margin),
+                0.f,
+                std::clamp(origin.z + 18.f * std::sin(dirAng), margin - vhunt::playLimit, vhunt::playLimit - margin)
+            };
+            targetPt = nearbyGround(backOff);
+        }
+
+        a.lureActive = true;
+        a.lureTarget = targetPt;
+        a.lureTimer = std::clamp(dist / std::max(.6f, traits[a.species].walk * .82f) + 18.f, 28.f, 75.f);
+        if (a.state == Rest || a.state == LayDown) {
+            startGetUp(a, Alert, false);
+        } else {
+            state(a, Alert);
+            a.route.clear();
+            a.vigilance = roll(rng, 1.2f, 2.2f);
+            a.yaw = std::atan2(a.p.x - origin.x, a.p.z - origin.z);
+        }
+        // ~35% chance to answer with a soft contact call when the reserve is quiet.
+        if (callQuietTimer <= 0.f && roll(rng, 0.f, 1.f) < .35f) {
+            static constexpr float callHeight[6] = {1.35f, 1.10f, .50f, .10f, .42f, 1.15f};
+            static constexpr float callGain[6]   = { .80f,  .56f, .64f, .42f, .58f,  .95f};
+            int sp = std::clamp(a.species, 0, 5);
+            animalSounds.push_back({a.p + Vec3{0.f, callHeight[sp], 0.f}, sp, false, callGain[sp]});
+        }
+    }
+    return reacted;
+}
+
+Sim::Sim(std::uint32_t seed, BearSpawnMode bearMode) : Sim(seed, 272, bearMode) {}
+
+Sim::Sim(std::uint32_t seed, int day, BearSpawnMode bearMode) : rng(seed) {
     struct Range { float x, z; int species, minSize, maxSize; float occupancy; };
     constexpr Range ranges[] = {
         {-4, -19, 1, 1, 1, 1},
@@ -1307,9 +1422,11 @@ Sim::Sim(std::uint32_t seed, int day) : rng(seed) {
         {-601, -611, 2, 1, 1, 1}, {595, -554, 2, 1, 1, 1},
         {-611, 587, 1, 2, 4, 1},  {616, 602, 0, 1, 2, 1},
         {95, -626, 3, 3, 7, .90f}, {-139, 611, 3, 2, 6, .78f},
-        {-456, -184, 3, 2, 5, .65f}, {261, 539, 3, 2, 6, .70f}
+        {-456, -184, 3, 2, 5, .65f}, {261, 539, 3, 2, 6, .70f},
+        // 3 solitary Red Foxes (species 4) patrolling woodland edges & rabbit corridors
+        {-138, 118, 4, 1, 1, 1.f}, {132, -548, 4, 1, 1, 1.f}, {-412, -142, 4, 1, 1, 1.f}
     };
-    animals.reserve(64);
+    animals.reserve(72);
     int group = 0;
     for (const auto& range : ranges) {
         ++group;
@@ -1319,7 +1436,8 @@ Sim::Sim(std::uint32_t seed, int day) : rng(seed) {
         float scatter = entry ? 1.5f : warren ? 5.f : 13.f;
         Vec3 patch = nearbyGround({range.x + roll(rng, -scatter, scatter), 0, range.z + roll(rng, -scatter, scatter)});
         float bearing = roll(rng, -iron::pi, iron::pi);
-        Vec3 nearbyCover = iron::direction(bearing, 0) * (warren ? 7.f : range.species == 2 ? 23.f : 19.f);
+        float coverLen = warren ? 7.f : (range.species == 4 ? 14.f : range.species == 2 ? 23.f : 19.f);
+        Vec3 nearbyCover = iron::direction(bearing, 0) * coverLen;
         for (int i = 0; i < n; ++i) {
             Animal a{};
             a.id = nextAnimalId++;
@@ -1363,6 +1481,56 @@ Sim::Sim(std::uint32_t seed, int day) : rng(seed) {
             a.progressOrigin = a.p;
             animals.push_back(a);
         }
+    }
+
+    // Strict Single-Bear Trophy Apex Predator spawn policy (hard cap: NEVER > 1 Bear):
+    // - None: 0 bears
+    // - RandomFreeRoam: ~40% deterministic RNG chance of 1 solitary bear (NOT guaranteed)
+    // - GuaranteedQuest: always spawns 1 solitary trophy bear far from entry/blinds
+    bool spawnBear = (bearMode == BearSpawnMode::GuaranteedQuest) ||
+                     (bearMode == BearSpawnMode::RandomFreeRoam && roll(rng, 0.f, 1.f) < .40f);
+    if (spawnBear) {
+        static constexpr std::array<Vec3, 5> bearTerritories{{
+            {-385.f, 0.f, -490.f}, {435.f, 0.f, -425.f}, {-515.f, 0.f, 425.f},
+            {465.f, 0.f, 470.f}, {-555.f, 0.f, -110.f}
+        }};
+        const Vec3 base = bearTerritories[std::uniform_int_distribution<size_t>(0, bearTerritories.size() - 1)(rng)];
+        Vec3 patch = nearbyGround({base.x + roll(rng, -24.f, 24.f), 0.f, base.z + roll(rng, -24.f, 24.f)});
+        float bearing = roll(rng, -iron::pi, iron::pi);
+        Animal bear{};
+        bear.id = nextAnimalId++;
+        bear.species = 5;
+        bear.nativeForage = patch;
+        bear.nativeHome = nearbyGround(patch + iron::direction(bearing, 0.f) * 24.f);
+        bear.p = patch;
+        for (int j = 0; j < 24; ++j) {
+            bool room = std::all_of(animals.begin(), animals.end(), [&](const Animal& b) {
+                return planar(bear.p, b.p) > bodySpace(5) + bodySpace(b.species) + 2.5f;
+            });
+            if (room) break;
+            bear.p = nearbyGround(patch + iron::direction(bearing + j * 1.7f, 0.f) * (3.f + j * 1.5f));
+        }
+        bear.goal = bear.progressOrigin = bear.p;
+        bear.home = bear.nativeHome;
+        bear.forage = bear.nativeForage;
+        bear.migrationGoal = bear.forage;
+        bear.group = bear.natalGroup = 0;
+        bear.waterOffset = roll(rng, -9.f, 9.f);
+        bear.yaw = bearing;
+        bear.state = bear.intent = Idle;
+        bear.pause = roll(rng, 4.f, 12.f);
+        bear.thirst = roll(rng, .10f, .45f);
+        bear.nerve = roll(rng, 1.05f, 1.30f);
+        bear.vitality = roll(rng, .65f, .95f);
+        bear.hunger = roll(rng, .35f, .75f);
+        bear.time = roll(rng, 0.f, 1.5f);
+        bear.scatTimer = roll(rng, 40.f, 120.f);
+        bear.twigCooldown = roll(rng, 5.f, 16.f);
+        bear.callTimer = roll(rng, 45.f, 110.f);
+        bear.shelterNeed = roll(rng, .05f, .25f);
+        bear.mateNeed = 0.f;
+        bear.migrationTimer = roll(rng, 150.f, 250.f);
+        animals.push_back(bear);
     }
     setDay(day);
     for (auto& a : animals) if (planar(a.forage, a.nativeForage) > 1.f) {
@@ -1434,7 +1602,7 @@ void Sim::clearStartVicinity(Vec3 startPos, float minDist) {
         }
 
         float bearing = roll(rng, -iron::pi, iron::pi);
-        float coverDist = (a.species == 3) ? 8.f : (a.species == 2) ? 22.f : 18.f;
+        float coverDist = (a.species == 3) ? 8.f : (a.species == 4) ? 14.f : (a.species == 5) ? 26.f : (a.species == 2) ? 22.f : 18.f;
         Vec3 pos = patch;
         for (int j = 0; j < 24; ++j) {
             Vec3 cand = nearbyGround(patch + iron::direction(bearing + j * 1.7f, 0.f) * (2.f + j * 1.1f));
@@ -1532,12 +1700,123 @@ const char* PlayerStats::ethicalGrade() const {
     return "RECKLESS";
 }
 
-std::vector<QuestOffer> generateQuestOffers(std::uint32_t seed) {
+namespace {
+float quantize5Min(float hour) {
+    float h = std::fmod(hour, 24.f);
+    if (h < 0.f) h += 24.f;
+    return std::round(h * 12.f) / 12.f;
+}
+
+float pickHour5Min(std::mt19937& gen, float lo, float hi) {
+    int iLo = int(std::ceil(lo * 12.f));
+    int iHi = int(std::floor(hi * 12.f));
+    if (iHi < iLo) iHi = iLo;
+    return float(std::uniform_int_distribution<int>(iLo, iHi)(gen)) / 12.f;
+}
+
+void assignIdealConditions(QuestOffer& q, std::mt19937& gen) {
+    int sp = (q.objectiveCount > 0 && q.targetSpecies[0] >= 0) ? q.targetSpecies[0] : 0;
+    bool morning = std::uniform_int_distribution<int>(0, 1)(gen) == 0;
+    switch (sp) {
+        case 2: // Wild Boar: early dawn or twilight (rests 08:00..18:00)
+            q.startHour = morning ? pickHour5Min(gen, 5.50f, 7.50f) : pickHour5Min(gen, 18.00f, 19.50f);
+            q.weatherPreset = morning ? WeatherPreset::MorningMist : WeatherPreset::ClearFair;
+            break;
+        case 3: // Rabbit: morning or late afternoon (rests 09:00..16:00)
+            q.startHour = morning ? pickHour5Min(gen, 6.25f, 8.50f) : pickHour5Min(gen, 16.50f, 18.25f);
+            q.weatherPreset = (std::uniform_int_distribution<int>(0, 1)(gen) == 0)
+                                  ? WeatherPreset::ClearFair : WeatherPreset::LightBreeze;
+            break;
+        case 4: // Red Fox: crepuscular dawn or dusk (rests 10:30..16:30)
+            q.startHour = morning ? pickHour5Min(gen, 5.50f, 7.50f) : pickHour5Min(gen, 17.50f, 19.25f);
+            q.weatherPreset = morning ? WeatherPreset::MorningMist : WeatherPreset::ClearFair;
+            break;
+        default: // Stag (0) & Doe (1): dawn or dusk (rests 10:00..16:00)
+            q.startHour = morning ? pickHour5Min(gen, 5.75f, 8.25f) : pickHour5Min(gen, 16.75f, 18.75f);
+            {
+                static constexpr WeatherPreset fairPool[3] = {
+                    WeatherPreset::ClearFair, WeatherPreset::LightBreeze, WeatherPreset::MorningMist
+                };
+                int idx = morning ? std::uniform_int_distribution<int>(0, 2)(gen)
+                                  : std::uniform_int_distribution<int>(0, 1)(gen);
+                q.weatherPreset = fairPool[idx];
+            }
+            break;
+    }
+    q.adverseConditions = false;
+}
+
+void assignAdverseHighReward(QuestOffer& q, std::mt19937& gen) {
+    q.rewardBonus += 140;
+    q.adverseConditions = true;
+    int pattern = std::uniform_int_distribution<int>(0, 2)(gen);
+    if (pattern == 0) {
+        // Midday squall / heavy rainstorm during resting hours
+        q.weatherPreset = WeatherPreset::HeavyRain;
+        q.startHour = pickHour5Min(gen, 12.25f, 14.75f);
+    } else if (pattern == 1) {
+        // Dense blinding fog at dawn or dusk
+        q.weatherPreset = WeatherPreset::DenseFog;
+        bool dawn = std::uniform_int_distribution<int>(0, 1)(gen) == 0;
+        q.startHour = dawn ? pickHour5Min(gen, 5.75f, 7.50f) : pickHour5Min(gen, 17.50f, 19.00f);
+    } else {
+        // Off-peak midday / late-dusk rain showers
+        q.weatherPreset = WeatherPreset::RainShowers;
+        bool midday = std::uniform_int_distribution<int>(0, 1)(gen) == 0;
+        q.startHour = midday ? pickHour5Min(gen, 11.75f, 14.50f) : pickHour5Min(gen, 18.50f, 19.50f);
+    }
+}
+
+QuestOffer makeBearOffer(std::mt19937& gen, bool highRewardRotation) {
+    QuestOffer bear{"APEX TROPHY", {5, -1}, {1, 0}, 1, highRewardRotation ? 500 : 450, false};
+    bool morning = std::uniform_int_distribution<int>(0, 1)(gen) == 0;
+    bear.startHour = morning ? pickHour5Min(gen, 6.00f, 8.50f) : pickHour5Min(gen, 16.75f, 18.75f);
+    if (highRewardRotation) {
+        static constexpr WeatherPreset adversePool[3] = {
+            WeatherPreset::DenseFog, WeatherPreset::RainShowers, WeatherPreset::HeavyRain
+        };
+        bear.weatherPreset = adversePool[std::uniform_int_distribution<int>(0, 2)(gen)];
+        bear.adverseConditions = true;
+    } else {
+        static constexpr WeatherPreset bearPool[3] = {
+            WeatherPreset::MorningMist, WeatherPreset::LightBreeze, WeatherPreset::RainShowers
+        };
+        bear.weatherPreset = bearPool[std::uniform_int_distribution<int>(0, 2)(gen)];
+        bear.adverseConditions = isAdverseWeather(bear.weatherPreset);
+    }
+    return bear;
+}
+} // namespace
+
+void Sim::applyConditions(float startHour, WeatherPreset preset) {
+    hour = quantize5Min(startHour);
+    autoTime = false;
+    autoWeather = false;
+    weather.applyPreset(preset, hour);
+}
+
+QuestOffer generateFreeRoamOffer(std::uint32_t seed) {
+    std::mt19937 gen(seed ^ 0x4f726f6du);
+    QuestOffer fr{};
+    fr.title = "FREE ROAM";
+    fr.freeRoam = true;
+    fr.objectiveCount = 0;
+    fr.rewardBonus = 0;
+    fr.startHour = pickHour5Min(gen, 5.50f, 19.50f);
+    int presetIdx = std::uniform_int_distribution<int>(0, kWeatherPresetCount - 1)(gen);
+    fr.weatherPreset = static_cast<WeatherPreset>(presetIdx);
+    fr.adverseConditions = isAdverseWeather(fr.weatherPreset);
+    return fr;
+}
+
+std::vector<QuestOffer> generateQuestOffers(std::uint32_t seed, bool masterUnlocked, bool bearQuestCompleted) {
     std::vector<QuestOffer> pool = {
         {"SMALL GAME",     {3, -1}, {2, 0}, 1, 150, false},
         {"MEADOW STALK",   {1, -1}, {1, 0}, 1, 160, false},
         {"BRUSH DRIVE",    {2, -1}, {1, 0}, 1, 190, false},
+        {"RED FOX STALK",  {4, -1}, {1, 0}, 1, 200, false},
         {"TROPHY STAG",    {0, -1}, {1, 0}, 1, 240, false},
+        {"FOX & HARE",     {4,  3}, {1, 2}, 2, 250, false},
         {"TIMBER HARVEST", {1,  3}, {1, 1}, 2, 220, false},
         {"BOAR & HARE",    {2,  3}, {1, 2}, 2, 260, false},
         {"MIXED BAG",      {0,  1}, {1, 1}, 2, 300, false},
@@ -1545,8 +1824,40 @@ std::vector<QuestOffer> generateQuestOffers(std::uint32_t seed) {
     };
     std::mt19937 gen(seed);
     std::shuffle(pool.begin(), pool.end(), gen);
-    pool.resize(3);
-    return pool;
+
+    std::vector<QuestOffer> out;
+    out.reserve(3);
+    if (!masterUnlocked) {
+        // Non-Master: 2 regular species-ideal contracts + 1 guaranteed higher-reward adverse non-Bear contract.
+        assignIdealConditions(pool[0], gen);
+        assignIdealConditions(pool[1], gen);
+        assignAdverseHighReward(pool[2], gen);
+        out.push_back(std::move(pool[0]));
+        out.push_back(std::move(pool[1]));
+        out.push_back(std::move(pool[2]));
+    } else if (!bearQuestCompleted) {
+        // Master (before first Bear contract completion):
+        // Slot 0 ideal regular, Slot 1 guaranteed higher-reward adverse non-Bear, Slot 2 pinned Bear Trophy.
+        assignIdealConditions(pool[0], gen);
+        assignAdverseHighReward(pool[1], gen);
+        out.push_back(std::move(pool[0]));
+        out.push_back(std::move(pool[1]));
+        out.push_back(makeBearOffer(gen, false));
+    } else {
+        // Master (after Bear quest completed):
+        // Slots 0-1 regular species-ideal; Slot 2 higher-reward adverse rotation (~35% Bear, ~65% non-Bear).
+        assignIdealConditions(pool[0], gen);
+        assignIdealConditions(pool[1], gen);
+        out.push_back(std::move(pool[0]));
+        out.push_back(std::move(pool[1]));
+        if (std::uniform_real_distribution<float>(0.f, 1.f)(gen) < 0.35f) {
+            out.push_back(makeBearOffer(gen, true));
+        } else {
+            assignAdverseHighReward(pool[2], gen);
+            out.push_back(std::move(pool[2]));
+        }
+    }
+    return out;
 }
 
 void Sim::startQuest(const QuestOffer& offer) {
@@ -1561,7 +1872,7 @@ void Sim::startQuest(const QuestOffer& offer) {
     activeQuest.completed = false;
     for (int i = 0; i < 2; ++i) {
         if (i < activeQuest.objectiveCount) {
-            activeQuest.targetSpecies[i] = std::clamp(offer.targetSpecies[i], 0, 3);
+            activeQuest.targetSpecies[i] = std::clamp(offer.targetSpecies[i], 0, 5);
             activeQuest.targetCount[i] = std::max(1, offer.targetCount[i]);
             activeQuest.harvestedCount[i] = 0;
         } else {
@@ -1580,7 +1891,7 @@ bool Sim::interact(Vec3 eye, Vec3 lookDir) {
     for (auto& a : animals) if (a.state == Fall && !a.recovered && planar(eye, a.p) < 3.f) {
         a.recovered = true;
         ++recoveries;
-        if (a.species >= 0 && a.species < 4) stats.harvestsBySpecies[a.species] += 1;
+        if (a.species >= 0 && a.species < 6) stats.harvestsBySpecies[a.species] += 1;
         stats.longestKillM = std::max(stats.longestKillM, a.hitSummary.lastDistanceM);
         if (a.penalizedUnrecovered) {
             // Refund the unrecovered-wounded penalty when the hunter tracks down and harvests the animal.
@@ -1589,8 +1900,8 @@ bool Sim::interact(Vec3 eye, Vec3 lookDir) {
             a.penalizedUnrecovered = false;
         }
         if (a.woundedByPlayer || a.playerShots > 0) {
-            static constexpr int basePts[4] = {120, 80, 100, 60};
-            int sp = std::clamp(a.species, 0, 3);
+            static constexpr int basePts[6] = {120, 80, 100, 60, 95, 220};
+            int sp = std::clamp(a.species, 0, 5);
             int score = basePts[sp];
             int shotsTaken = std::max(1, a.playerShots);
             stats.totalKillShots += shotsTaken;
@@ -2006,6 +2317,8 @@ void Sim::tick(float dt, Vec3 eye, float moveSpeed, Stance stance) {
                     hit->circulation = 0.f;
                     hit->health = 0.f;
                     hit->deathTime = simTime;
+                    hit->assaultState = AssaultState::None;
+                    hit->assaultTimer = 0.f;
                     hs.instantKill = true;
                     hs.fatalOrgan = res.primaryOrgan;
                     marks.push_back({hit->p, hit->yaw, 0.f, hit->species, true, 0.f, hit->bloodKind, SignKind::Blood, false, 1.f, hit->id});
@@ -2015,14 +2328,34 @@ void Sim::tick(float dt, Vec3 eye, float moveSpeed, Stance stance) {
                         marks.push_back({hit->p, hit->yaw, 0.f, hit->species, true, 0.f, hit->bloodKind, SignKind::Blood, false, 1.f, hit->id});
                     }
                     hit->threat = eye;
-                    relocateFromThreat(*hit, eye, rng, true);
+                    if (hit->species == 5 && !playerMauled && planar(hit->p, eye) < 75.f) {
+                        // Provoked/wounded Brown Bear roars and commits to an aggressive charge!
+                        hit->assaultState = AssaultState::Charging;
+                        hit->assaultTimer = 18.f;
+                        hit->assaultRoarCooldown = 2.6f;
+                        hit->waryTimer = std::max(hit->waryTimer, 300.f);
+                        hit->fear = 0.f;
+                        hit->route.clear();
+                        animalSounds.push_back({hit->p + Vec3{0.f, 1.15f, 0.f}, 5, true, 1.0f});
+                    } else {
+                        relocateFromThreat(*hit, eye, rng, true);
+                    }
                     state(*hit, Hurt);
                 }
             } else {
                 // Synthetic zero-velocity test fixture preserves legacy vitality-driven curve.
                 registerLegacyInjury(*hit);
                 hit->threat = eye;
-                relocateFromThreat(*hit, eye, rng, true);
+                if (hit->species == 5 && !playerMauled && planar(hit->p, eye) < 75.f) {
+                    hit->assaultState = AssaultState::Charging;
+                    hit->assaultTimer = 18.f;
+                    hit->assaultRoarCooldown = 2.6f;
+                    hit->fear = 0.f;
+                    hit->route.clear();
+                    animalSounds.push_back({hit->p + Vec3{0.f, 1.15f, 0.f}, 5, true, 1.0f});
+                } else {
+                    relocateFromThreat(*hit, eye, rng, true);
+                }
                 state(*hit, Hurt);
                 impacts.push_back({point, worldDir, hit->species, Organ::Flesh, false, false, BloodKind::LightFlesh});
             }
@@ -2032,15 +2365,23 @@ void Sim::tick(float dt, Vec3 eye, float moveSpeed, Stance stance) {
     std::erase_if(shots, [](const Shot& s) { return s.age >= 4; });
 
     AnimalSpace space(animals);
+    bool anyBearCharging = false;
+    const float playerFootY = vhunt::groundHeight(eye.x, eye.z);
     for (auto& a : animals) {
         a.time += dt;
         a.blendTime = std::min(a.blendDuration, a.blendTime + dt);
-        if (a.state == Rest) a.sleepPhase += dt * (a.species == 3 ? 2.4f : 1.35f);
-        if (a.state == Fall) continue;
+        if (a.state == Rest) a.sleepPhase += dt * (a.species == 3 ? 2.4f : a.species == 4 ? 1.85f : 1.35f);
+        if (a.state == Fall) {
+            a.assaultState = AssaultState::None;
+            a.assaultTimer = 0.f;
+            continue;
+        }
         condition(a, dt, marks);
         if (a.health <= .06f) {
             if (a.hitSummary.fatalOrgan == Organ::None) a.hitSummary.fatalOrgan = a.hitSummary.primaryOrgan;
             if (a.deathTime < 0.f) a.deathTime = simTime;
+            a.assaultState = AssaultState::None;
+            a.assaultTimer = 0.f;
             state(a, Fall);
             continue;
         }
@@ -2053,7 +2394,7 @@ void Sim::tick(float dt, Vec3 eye, float moveSpeed, Stance stance) {
                 stats.unrecoveredWounded += 1;
             }
         }
-        const auto& tr = traits[a.species];
+        const auto& tr = traits[std::clamp(a.species, 0, 5)];
         // Normal wildlife activity sign: droppings, bedding depressions, and broken twigs.
         const bool inWaterTile = vhunt::inWater(a.p.x, a.p.z);
         a.scatTimer -= dt;
@@ -2062,7 +2403,7 @@ void Sim::tick(float dt, Vec3 eye, float moveSpeed, Stance stance) {
             a.scatTimer = roll(rng, 38.f, 88.f);
         }
         a.twigCooldown = std::max(0.f, a.twigCooldown - dt);
-        if (!inWaterTile && a.species <= 2 && a.twigCooldown <= 0.f) {
+        if (!inWaterTile && (a.species <= 2 || a.species == 5) && a.twigCooldown <= 0.f) {
             bool bolting = (a.state == Run && a.time < .35f);
             bool inCover = (a.state == Walk || a.state == Run) &&
                            (vhunt::bushDensity(a.p.x, a.p.z) > .1f ||
@@ -2074,7 +2415,7 @@ void Sim::tick(float dt, Vec3 eye, float moveSpeed, Stance stance) {
         }
         if (a.state == Rest) {
             if (!a.beddedSign) {
-                float bedScale = (a.species == 3) ? .45f : (a.species == 2) ? .90f : 1.10f;
+                float bedScale = (a.species == 3) ? .45f : (a.species == 4) ? .58f : (a.species == 2) ? .90f : (a.species == 5) ? 1.35f : 1.10f;
                 marks.push_back({a.p, a.yaw, 0.f, a.species, false, 0.f, BloodKind::LightFlesh, SignKind::Bed, false, bedScale, a.id});
                 a.beddedSign = true;
             }
@@ -2085,17 +2426,190 @@ void Sim::tick(float dt, Vec3 eye, float moveSpeed, Stance stance) {
         if (stimulus > .20f) a.threat = eye;
         a.waryTimer = std::max(0.f, a.waryTimer - dt);
         a.alarm = std::max(0.f, a.alarm - dt);
+        if (a.lureDecayTimer > 0.f) {
+            a.lureDecayTimer = std::max(0.f, a.lureDecayTimer - dt);
+            if (a.lureDecayTimer <= 0.f) a.lureHeardCount = 0;
+        }
+        if (a.lureActive) {
+            a.lureTimer -= dt;
+            if (a.lureTimer <= 0.f || a.fear > 0.f || a.suspicion > .60f * a.nerve ||
+                a.woundedByPlayer || a.trauma > .05f || a.emigrating) {
+                a.lureActive = false;
+            }
+        }
         float target = std::max(stimulus, a.alarm > 0 ? 1.6f : 0.f);
         float waryBoost = a.waryTimer > 0.f ? 1.35f : 1.f;
         // High wind makes deer & boar noticeably more jumpy (+35% alertness); fog calms suspicion faster.
         float windNerves = (a.species <= 2) ? saturate((windSpeedNow - 2.5f) / 6.0f + weather.gust * .65f) : 0.f;
-        float riseRate = (senses[a.species].reaction * waryBoost * (1.f + .35f * windNerves)) / a.nerve;
+        float riseRate = (senses[std::clamp(a.species, 0, 5)].reaction * waryBoost * (1.f + .35f * windNerves)) / a.nerve;
         float decayRate = .75f * (1.f + .60f * weather.fog);
         float rate = target > a.suspicion ? riseRate : decayRate;
         a.suspicion += std::clamp(target - a.suspicion, -dt * rate, dt * rate);
         float prevFear = a.fear;
         if (a.woundedByPlayer || a.trauma > .05f) a.emigrating = false;
         if (a.fear <= 0.f && !a.emigrating) a.panic = std::max(0.f, a.panic - dt * .018f);
+
+        // Rabbits detect stalking Red Foxes within 16m and immediately bolt into their warren!
+        // Keep suspicion below relocate threshold so the rabbit bolts to its EXISTING warren (a.home).
+        if (a.species == 3 && a.fear <= 0.f && !a.woundedByPlayer) {
+            const bool hidingAtHome = (planar(a.p, a.home) < .8f && (a.state == LayDown || a.state == Rest));
+            if (!hidingAtHome) {
+                for (const auto& pred : animals) {
+                    if (pred.species != 4 || pred.state == Fall || pred.recovered) continue;
+                    if (planar(a.p, pred.p) <= 16.f) {
+                        a.threat = pred.p;
+                        a.fear = std::max(a.fear, 9.f);
+                        a.route.clear();
+                        a.rethink = 0.f;
+                        if (a.alarmCallCooldown <= 0.f) {
+                            animalSounds.push_back({a.p + Vec3{0.f, .10f, 0.f}, 3, true, .65f});
+                            a.alarmCallCooldown = roll(rng, 14.f, 24.f);
+                        }
+                        break;
+                    }
+                }
+            }
+        }
+
+        // Brown Bear (species 5) territorial warning & aggressive assault state machine:
+        // - Wounded/provoked within 65m -> commits straight to Charging!
+        // - Close-range startle/cornered (<= 24m) -> Warning (~1.8s) facing player; if player
+        //   advances < 16m or stays <= 22m after warning -> Charging! Backing past 28m stands down.
+        // - Charging sprint (~7.8 m/s) sets playerMauled = true on melee contact (<= 2.1m).
+        if (a.species == 5) {
+            const float distToPlayer = planar(a.p, eye);
+            if (playerMauled) {
+                if (a.assaultState == AssaultState::Charging) {
+                    a.route.clear();
+                    state(a, Alert);
+                    a.yaw = std::atan2(a.p.x - eye.x, a.p.z - eye.z);
+                }
+                continue;
+            }
+            if ((a.woundedByPlayer || a.trauma > .05f) && a.assaultState != AssaultState::Charging &&
+                distToPlayer < 65.f) {
+                a.assaultState = AssaultState::Charging;
+                a.assaultTimer = 18.f;
+                a.assaultRoarCooldown = 2.6f;
+                a.threat = eye;
+                a.fear = 0.f;
+                a.route.clear();
+                animalSounds.push_back({a.p + Vec3{0.f, 1.15f, 0.f}, 5, true, 1.0f});
+            } else if (a.assaultState == AssaultState::None && distToPlayer <= 24.f &&
+                       (a.suspicion > .35f * a.nerve || stimulus > .30f || distToPlayer <= 16.f)) {
+                a.threat = eye;
+                a.fear = 0.f;
+                a.route.clear();
+                if (distToPlayer <= 14.f) {
+                    a.assaultState = AssaultState::Charging;
+                    a.assaultTimer = 16.f;
+                    a.assaultRoarCooldown = 2.4f;
+                    animalSounds.push_back({a.p + Vec3{0.f, 1.15f, 0.f}, 5, true, 1.0f});
+                } else {
+                    a.assaultState = AssaultState::Warning;
+                    a.assaultTimer = 1.8f;
+                    animalSounds.push_back({a.p + Vec3{0.f, 1.15f, 0.f}, 5, false, .95f});
+                    if (a.state == Rest || a.state == LayDown) startGetUp(a, Alert, true);
+                    else {
+                        state(a, Alert);
+                        a.yaw = std::atan2(a.p.x - eye.x, a.p.z - eye.z);
+                    }
+                }
+            }
+
+            if (a.assaultState == AssaultState::Warning) {
+                a.assaultTimer -= dt;
+                a.threat = eye;
+                if (a.state == Rest || a.state == LayDown) {
+                    startGetUp(a, Alert, true);
+                } else if (a.state == GetUp) {
+                    if (a.time >= a.blendDuration) {
+                        a.beddedSign = false;
+                        state(a, Alert, .12f);
+                    }
+                } else {
+                    state(a, Alert);
+                    a.yaw = std::atan2(a.p.x - eye.x, a.p.z - eye.z);
+                }
+                if (distToPlayer > 28.f && !a.woundedByPlayer && a.trauma <= .05f) {
+                    // Player backed away calmly — bear stands down and moves off.
+                    a.assaultState = AssaultState::None;
+                    a.assaultTimer = 0.f;
+                    a.fear = 8.f;
+                } else if (distToPlayer < 16.f || (a.assaultTimer <= 0.f && distToPlayer <= 22.f)) {
+                    a.assaultState = AssaultState::Charging;
+                    a.assaultTimer = 16.f;
+                    a.assaultRoarCooldown = 2.4f;
+                    a.route.clear();
+                    animalSounds.push_back({a.p + Vec3{0.f, 1.15f, 0.f}, 5, true, 1.0f});
+                } else if (a.assaultTimer <= 0.f) {
+                    a.assaultState = AssaultState::None;
+                    a.fear = 6.f;
+                }
+                continue;
+            }
+
+            if (a.assaultState == AssaultState::Charging) {
+                anyBearCharging = true;
+                a.threat = eye;
+                a.assaultTimer -= dt;
+                a.assaultRoarCooldown -= dt;
+                if (a.state == Hurt && a.time < .22f) continue;
+                if (a.state == Rest || a.state == LayDown) {
+                    startGetUp(a, Run, true);
+                    continue;
+                }
+                if (a.state == GetUp) {
+                    a.wakeTarget = Run;
+                    a.blendDuration = std::min(a.blendDuration, .38f);
+                    if (a.time < a.blendDuration) continue;
+                    a.beddedSign = false;
+                }
+                auto checkMaul = [&]() -> bool {
+                    if (planar(a.p, eye) <= 2.1f && std::abs(a.p.y - playerFootY) < 2.2f) {
+                        playerMauled = true;
+                        animalSounds.push_back({a.p + Vec3{0.f, 1.15f, 0.f}, 5, true, 1.0f});
+                        a.route.clear();
+                        state(a, Alert);
+                        a.yaw = std::atan2(a.p.x - eye.x, a.p.z - eye.z);
+                        return true;
+                    }
+                    return false;
+                };
+                if (checkMaul()) continue;
+                if (a.assaultTimer <= 0.f && distToPlayer > 42.f) {
+                    a.assaultState = AssaultState::None;
+                    a.fear = 10.f;
+                    continue;
+                }
+                state(a, Run);
+                if (a.assaultRoarCooldown <= 0.f) {
+                    animalSounds.push_back({a.p + Vec3{0.f, 1.15f, 0.f}, 5, true, 1.0f});
+                    a.assaultRoarCooldown = roll(rng, 2.4f, 3.6f);
+                }
+                a.rethink -= dt;
+                if (a.route.empty() || a.rethink <= 0.f) {
+                    a.rethink = .28f;
+                    Vec3 targetFoot = surface(eye.x, eye.z);
+                    if (!vhunt::animalWalkable(targetFoot.x, targetFoot.z, 5))
+                        targetFoot = nearbyGround(targetFoot);
+                    if (clearGround(a.p, targetFoot, true)) {
+                        a.route.clear();
+                        a.goal = targetFoot;
+                        a.route.push_back(targetFoot);
+                    } else if (!navigate(a, targetFoot)) {
+                        a.route.clear();
+                        a.goal = targetFoot;
+                        a.route.push_back(targetFoot);
+                    }
+                }
+                float chargeSpeed = 7.8f * a.mobility * (1.f - .20f * a.fatigue) * (.65f + .35f * a.breath);
+                move(a, chargeSpeed, dt, marks, space, weather, eye, brushEvents, animalSplashes, rng);
+                checkMaul();
+                continue;
+            }
+        }
+
         const bool rabbitHidingAtWarren = (a.species == 3 && !a.emigrating &&
                                            planar(a.p, a.home) < .8f &&
                                            planar(a.threat, a.home) > 3.f &&
@@ -2111,7 +2625,7 @@ void Sim::tick(float dt, Vec3 eye, float moveSpeed, Stance stance) {
             if (prevFear <= 0.f) {
                 if (!a.woundedByPlayer && a.trauma <= .05f) {
                     a.panic = std::min(2.f, a.panic + .55f);
-                    if (a.panic >= 1.f) {
+                    if (a.panic >= 1.f && a.species != 5) {
                         triggerEmigration(a, animals);
                     } else {
                         relocateFromThreat(a, a.threat, rng, false);
@@ -2129,9 +2643,9 @@ void Sim::tick(float dt, Vec3 eye, float moveSpeed, Stance stance) {
         a.alarmCallCooldown = std::max(0.f, a.alarmCallCooldown - dt);
         if (prevFear <= 0.f && a.fear >= 4.5f && a.alarmCallCooldown <= 0.f &&
             !a.woundedByPlayer && a.trauma <= .25f) {
-            static constexpr float alarmHeight[] = {1.35f, 1.10f, .55f, .10f};
-            static constexpr float alarmGain[] = {.95f, .90f, .85f, .65f};
-            int sp = std::clamp(a.species, 0, 3);
+            static constexpr float alarmHeight[6] = {1.35f, 1.10f, .55f, .10f, .42f, 1.15f};
+            static constexpr float alarmGain[6]   = { .95f,  .90f, .85f, .65f, .78f,  .95f};
+            int sp = std::clamp(a.species, 0, 5);
             animalSounds.push_back({a.p + Vec3{0.f, alarmHeight[sp], 0.f}, sp, true, alarmGain[sp]});
             a.alarmCallCooldown = roll(rng, 20.f, 35.f);
         }
@@ -2142,7 +2656,7 @@ void Sim::tick(float dt, Vec3 eye, float moveSpeed, Stance stance) {
                              (a.mateNeed > .60f && (a.species == 0 || a.species == 2) ? 1.55f : 1.f);
             a.callTimer -= dt * callRate;
             if (a.callTimer <= 0.f) {
-                int sp = std::clamp(a.species, 0, 3);
+                int sp = std::clamp(a.species, 0, 5);
                 if (sp == 0 && (a.state == Idle || a.state == Alert || a.state == Walk)) {
                     animalSounds.push_back({a.p + Vec3{0.f, 1.35f, 0.f}, 0, false, .90f});
                     a.callTimer = roll(rng, 35.f, 75.f);
@@ -2155,6 +2669,12 @@ void Sim::tick(float dt, Vec3 eye, float moveSpeed, Stance stance) {
                 } else if (sp == 3 && a.state == Alert) {
                     animalSounds.push_back({a.p + Vec3{0.f, .10f, 0.f}, 3, false, .45f});
                     a.callTimer = roll(rng, 30.f, 65.f);
+                } else if (sp == 4 && (a.state == Idle || a.state == Alert || a.state == Walk)) {
+                    animalSounds.push_back({a.p + Vec3{0.f, .42f, 0.f}, 4, false, .62f});
+                    a.callTimer = roll(rng, 32.f, 70.f);
+                } else if (sp == 5 && (a.state == Idle || a.state == Alert)) {
+                    animalSounds.push_back({a.p + Vec3{0.f, 1.15f, 0.f}, 5, false, .75f});
+                    a.callTimer = roll(rng, 55.f, 120.f);
                 } else {
                     a.callTimer = roll(rng, 10.f, 22.f);
                 }
@@ -2162,8 +2682,8 @@ void Sim::tick(float dt, Vec3 eye, float moveSpeed, Stance stance) {
         }
         a.fear = std::max(0.f, a.fear - dt);
         // 4 Basic Needs: Hunger, Thirst, Shelter, Mate (rain strongly drives shelter-seeking in woods).
-        float thirstRate = (a.species == 3 ? .0016f : .0030f) * (a.state == Run ? 1.7f : 1.f);
-        float hungerRate = crepuscular ? .0038f : .0026f;
+        float thirstRate = (a.species == 3 ? .0016f : a.species == 4 ? .0024f : .0030f) * (a.state == Run ? 1.7f : 1.f);
+        float hungerRate = crepuscular ? (a.species == 4 ? .0048f : .0038f) : .0026f;
         a.thirst = std::min(1.f, a.thirst + dt * thirstRate);
         a.hunger = std::min(1.f, a.hunger + dt * hungerRate);
         float shelterDelta = (weather.rain * .039f + weather.gust * .005f + (restPeriod(a.species, hour) ? .005f : -.0015f)
@@ -2203,7 +2723,7 @@ void Sim::tick(float dt, Vec3 eye, float moveSpeed, Stance stance) {
             if (a.time >= a.blendDuration) {
                 state(a, Rest, 0.f);
                 if (!a.beddedSign) {
-                    float bedScale = (a.species == 3) ? .45f : (a.species == 2) ? .90f : 1.10f;
+                    float bedScale = (a.species == 3) ? .45f : (a.species == 4) ? .58f : (a.species == 2) ? .90f : (a.species == 5) ? 1.35f : 1.10f;
                     marks.push_back({a.p, a.yaw, 0.f, a.species, false, 0.f, BloodKind::LightFlesh, SignKind::Bed, false, bedScale, a.id});
                     a.beddedSign = true;
                 }
@@ -2228,13 +2748,19 @@ void Sim::tick(float dt, Vec3 eye, float moveSpeed, Stance stance) {
                     if (nextSt == Idle) a.pause = roll(rng, 2.5f, 5.5f);
                     if (nextSt == Alert) {
                         a.route.clear();
-                        a.yaw = std::atan2(a.p.x - a.threat.x, a.p.z - a.threat.z);
+                        if (a.lureActive) {
+                            a.vigilance = roll(rng, 1.2f, 2.2f);
+                            a.yaw = std::atan2(a.p.x - a.lureTarget.x, a.p.z - a.lureTarget.z);
+                        } else {
+                            a.yaw = std::atan2(a.p.x - a.threat.x, a.p.z - a.threat.z);
+                        }
                     }
                 }
             }
             continue;
         }
         if (a.fear > 0) {
+            a.preyAnimalId = 0;
             if (a.state == Rest) {
                 if (rabbitHidingAtWarren) { a.fear = 0.f; continue; }
                 startGetUp(a, Run, true);
@@ -2245,6 +2771,7 @@ void Sim::tick(float dt, Vec3 eye, float moveSpeed, Stance stance) {
             continue;
         }
         if (a.suspicion > .40f * a.nerve) {
+            a.preyAnimalId = 0;
             if (a.state == Rest) {
                 if (rabbitHidingAtWarren) continue;
                 startGetUp(a, Alert, true);
@@ -2258,7 +2785,18 @@ void Sim::tick(float dt, Vec3 eye, float moveSpeed, Stance stance) {
         }
         if (a.state == Alert && a.vigilance > 0) {
             a.vigilance -= dt;
-            if (a.vigilance <= 0 && a.intent == Feed) state(a, Feed);
+            if (a.vigilance <= 0) {
+                if (a.lureActive) {
+                    if (navigate(a, a.lureTarget)) {
+                        a.intent = Idle;
+                        state(a, Walk);
+                    } else {
+                        a.lureActive = false;
+                    }
+                } else if (a.intent == Feed) {
+                    state(a, Feed);
+                }
+            }
             continue;
         }
         if (a.state == Run || a.state == Alert) {
@@ -2266,6 +2804,50 @@ void Sim::tick(float dt, Vec3 eye, float moveSpeed, Stance stance) {
             state(a, Idle);
             a.pause = a.waryTimer > 0.f ? 2.5f : 1.5f;
         }
+
+        // Red Fox (species 4) small-predator stalking behavior near active rabbits:
+        if (a.species == 4 && a.state != Rest && a.thirst < .72f && (a.hunger > .22f || crepuscular)) {
+            const Animal* prey = nullptr;
+            float bestPreyD = 48.f;
+            for (const auto& cand : animals) {
+                if (cand.species != 3 || cand.state == Fall || cand.recovered) continue;
+                bool hiddenInWarren = (planar(cand.p, cand.home) < 1.2f && (cand.state == Rest || cand.state == LayDown));
+                if (hiddenInWarren) continue;
+                float d = planar(a.p, cand.p);
+                if (d < bestPreyD) { bestPreyD = d; prey = &cand; }
+            }
+            if (prey) {
+                a.preyAnimalId = prey->id;
+                if (bestPreyD <= 5.5f) {
+                    a.route.clear();
+                    a.preyAnimalId = 0;
+                    state(a, Alert);
+                    a.vigilance = roll(rng, 1.0f, 2.2f);
+                    a.yaw = std::atan2(a.p.x - prey->p.x, a.p.z - prey->p.z);
+                    continue;
+                }
+                a.rethink -= dt;
+                if (a.state != Walk || a.route.empty() || a.rethink <= 0.f) {
+                    a.rethink = 1.4f;
+                    Vec3 stalkPt = nearbyGround(prey->p + (a.p - prey->p) * (3.5f / std::max(3.5f, bestPreyD)));
+                    if (navigate(a, stalkPt)) {
+                        a.intent = Idle;
+                        state(a, Walk);
+                    }
+                }
+                if (a.state == Walk && !a.route.empty()) {
+                    move(a, tr.walk * .92f, dt, marks, space, weather, eye, brushEvents, animalSplashes, rng);
+                    continue;
+                }
+            } else if (a.preyAnimalId != 0) {
+                a.preyAnimalId = 0;
+                a.route.clear();
+                state(a, Idle);
+                a.pause = roll(rng, 2.f, 4.f);
+                continue;
+            }
+        }
+
         bool sleepy = restPeriod(a.species, hour) || a.fatigue > .68f || a.trauma > .22f || a.shelterNeed > .72f;
         bool needRest = (a.trauma > .22f || a.fatigue > .68f || a.shelterNeed > .72f);
         bool canSleep = sleepy && a.thirst < .72f && (a.hunger < .75f || (needRest && a.hunger < .92f));
@@ -2287,7 +2869,7 @@ void Sim::tick(float dt, Vec3 eye, float moveSpeed, Stance stance) {
         }
         if (a.state == Feed && a.hunger > .16f && a.thirst < .78f && a.pause > 0) {
             float weatherFeed = (1.f + .45f * weather.fog) * (1.f - .25f * windNerves);
-            float feedTime = (a.species == 3 ? 3.8f : a.species == 2 ? 10.f : 6.f) *
+            float feedTime = (a.species == 3 ? 3.8f : a.species == 4 ? 4.8f : a.species == 2 ? 10.f : a.species == 5 ? 9.f : 6.f) *
                              (a.waryTimer > 0.f ? .60f : 1.f) * weatherFeed;
             if (a.time > feedTime) {
                 state(a, Alert);
@@ -2305,11 +2887,15 @@ void Sim::tick(float dt, Vec3 eye, float moveSpeed, Stance stance) {
                      : canSleep ? Rest
                      : (a.hunger > .32f || a.mateNeed > .72f) ? Feed
                      : Idle;
-        if (a.state != Walk || (desire == Drink && a.intent != Drink)) planActivity(a, desire, rng, space, animals);
+        if (a.state != Walk || (!a.lureActive && desire == Drink && a.intent != Drink)) planActivity(a, desire, rng, space, animals);
         if (a.state != Walk) continue;
-        move(a, tr.walk, dt, marks, space, weather, eye, brushEvents, animalSplashes, rng);
+        move(a, a.lureActive ? (tr.walk * .82f) : tr.walk, dt, marks, space, weather, eye, brushEvents, animalSplashes, rng);
         if (a.state == Walk && a.route.empty()) {
-            if (a.intent == Rest) {
+            if (a.lureActive) {
+                a.lureActive = false;
+                state(a, Alert);
+                a.vigilance = roll(rng, 3.0f, 5.0f);
+            } else if (a.intent == Rest) {
                 startLayDown(a);
             } else {
                 state(a, a.intent);
@@ -2317,6 +2903,7 @@ void Sim::tick(float dt, Vec3 eye, float moveSpeed, Stance stance) {
             }
         }
     }
+    bearAssaultActive = anyBearCharging && !playerMauled;
     // Off-map emigration departures (only healthy severely startled animals reaching reserve border).
     bool departedAny = false;
     constexpr float departBand = vhunt::playLimit - 12.f;
@@ -2364,16 +2951,25 @@ void Sim::tick(float dt, Vec3 eye, float moveSpeed, Stance stance) {
 }
 
 std::vector<GameZone> Sim::gameZones() const {
+    auto questTargets = [&](int sp) -> bool {
+        if (!activeQuest.active || activeQuest.freeRoam) return false;
+        int nObj = std::min(activeQuest.objectiveCount, 2);
+        for (int i = 0; i < nObj; ++i) {
+            if (activeQuest.targetSpecies[i] == sp && activeQuest.targetCount[i] > 0) return true;
+        }
+        return false;
+    };
+
     struct Cluster {
         float sumX = 0.f, sumZ = 0.f;
         float maxDist = 0.f;
         int count = 0;
-        std::array<int, 4> speciesCount{};
+        std::array<int, 5> speciesCount{}; // 0..4 (Bear=5 strictly excluded from normal clustering)
     };
     std::vector<Cluster> clusters;
     constexpr float mergeRadius = 310.f;
     for (const auto& a : animals) {
-        if (a.recovered || a.state == Fall) continue;
+        if (a.recovered || a.state == Fall || a.species == 5) continue;
         Vec3 pt = a.forage;
         int best = -1;
         float bestD = mergeRadius;
@@ -2388,14 +2984,14 @@ std::vector<GameZone> Sim::gameZones() const {
             c.sumX = pt.x;
             c.sumZ = pt.z;
             c.count = 1;
-            c.speciesCount[std::clamp(a.species, 0, 3)] = 1;
+            c.speciesCount[std::clamp(a.species, 0, 4)] = 1;
             clusters.push_back(c);
         } else {
             auto& c = clusters[best];
             c.sumX += pt.x;
             c.sumZ += pt.z;
             c.count += 1;
-            c.speciesCount[std::clamp(a.species, 0, 3)] += 1;
+            c.speciesCount[std::clamp(a.species, 0, 4)] += 1;
             float cx = c.sumX / float(c.count);
             float cz = c.sumZ / float(c.count);
             c.maxDist = std::max(c.maxDist, std::hypot(pt.x - cx, pt.z - cz));
@@ -2406,33 +3002,79 @@ std::vector<GameZone> Sim::gameZones() const {
               [](const Cluster& a, const Cluster& b) { return a.count > b.count; });
     if (clusters.size() > 6) clusters.resize(6);
 
-    std::vector<GameZone> zones;
-    zones.reserve(clusters.size());
-    for (size_t i = 0; i < clusters.size(); ++i) {
-        const auto& c = clusters[i];
-        float cx = c.sumX / float(c.count);
-        float cz = c.sumZ / float(c.count);
-        // Dominant species (weighted slightly toward larger trophy game for map variety)
-        int dom = 0;
-        float bestWeight = -1.f;
-        static constexpr float spWeight[] = {1.35f, 1.0f, 1.25f, 0.85f};
-        for (int s = 0; s < 4; ++s) {
-            float w = float(c.speciesCount[s]) * spWeight[s];
-            if (w > bestWeight) { bestWeight = w; dom = s; }
-        }
-        // Deterministic rough "sharpie circle" offset (25..45m) so zones indicate
-        // general hunting areas rather than exact pinpoint animal locations.
-        std::uint32_t h = static_cast<std::uint32_t>(std::lround(cx * 13.f) ^ (std::lround(cz * 37.f) << 7) ^ (dom * 2654435761u));
+    auto roughZoneOffset = [](float cx, float cz, std::uint32_t salt, float minJit, float maxJit) -> std::pair<float, float> {
+        std::uint32_t h = static_cast<std::uint32_t>(std::lround(cx * 13.f) ^ (std::lround(cz * 37.f) << 7) ^ (salt * 2654435761u));
         h ^= (h >> 16);
         h *= 0x7feb352du;
         h ^= (h >> 15);
         float angle = float(h & 0xFFFFu) * (2.f * iron::pi / 65536.f);
-        float jitter = 25.f + float((h >> 16) & 0xFFu) * (20.f / 255.f);
+        float jitter = minJit + float((h >> 16) & 0xFFu) * ((maxJit - minJit) / 255.f);
         float zx = std::clamp(cx + std::cos(angle) * jitter, 110.f - vhunt::playLimit, vhunt::playLimit - 110.f);
         float zz = std::clamp(cz + std::sin(angle) * jitter, 110.f - vhunt::playLimit, vhunt::playLimit - 110.f);
+        return {zx, zz};
+    };
+
+    std::vector<GameZone> zones;
+    zones.reserve(clusters.size() + 2);
+    for (size_t i = 0; i < clusters.size(); ++i) {
+        const auto& c = clusters[i];
+        float cx = c.sumX / float(c.count);
+        float cz = c.sumZ / float(c.count);
+        // Dominant species (weighted slightly toward larger trophy game & foxes for map variety)
+        int dom = 0;
+        float bestWeight = -1.f;
+        static constexpr float spWeight[5] = {1.35f, 1.0f, 1.25f, 0.85f, 1.10f};
+        for (int s = 0; s < 5; ++s) {
+            float w = float(c.speciesCount[s]) * spWeight[s];
+            if (w > bestWeight) { bestWeight = w; dom = s; }
+        }
+        auto [zx, zz] = roughZoneOffset(cx, cz, static_cast<std::uint32_t>(dom), 25.f, 45.f);
         float rad = std::clamp(118.f + c.maxDist * 0.22f, 115.f, 160.f);
-        zones.push_back({zx, zz, rad, dom});
+        zones.push_back({zx, zz, rad, dom, ZoneMarkKind::Circle});
     }
+
+    // Active Fox quest guarantee: solitary Red Foxes get outvoted inside multi-animal clusters,
+    // so when a Fox contract is active, guarantee at least one sharpie FOX circle on the map.
+    if (questTargets(4)) {
+        bool hasFoxZone = std::any_of(zones.begin(), zones.end(), [](const GameZone& z) {
+            return z.species == 4 && z.markKind == ZoneMarkKind::Circle;
+        });
+        if (!hasFoxZone) {
+            for (const auto& a : animals) {
+                if (a.species != 4 || a.recovered || a.state == Fall) continue;
+                auto [zx, zz] = roughZoneOffset(a.forage.x, a.forage.z, 4u ^ a.id, 25.f, 45.f);
+                GameZone foxZone{zx, zz, 125.f, 4, ZoneMarkKind::Circle};
+                if (zones.size() >= 6) {
+                    // Replace the smallest-count non-quest zone if already at 6 circles.
+                    bool replaced = false;
+                    for (int k = int(zones.size()) - 1; k >= 0; --k) {
+                        if (!questTargets(zones[static_cast<size_t>(k)].species)) {
+                            zones[static_cast<size_t>(k)] = foxZone;
+                            replaced = true;
+                            break;
+                        }
+                    }
+                    if (!replaced) zones.back() = foxZone;
+                } else {
+                    zones.push_back(foxZone);
+                }
+                break;
+            }
+        }
+    }
+
+    // Active Bear quest ONLY: emit a vague wide-area sharpie 'X' anchored to the bear's
+    // initial territory (nativeHome, NEVER live position a.p) with a 35..65m deterministic offset.
+    // Free Roam & non-Bear quests strictly emit ZERO Bear markers.
+    if (questTargets(5)) {
+        for (const auto& a : animals) {
+            if (a.species != 5 || a.recovered || a.state == Fall) continue;
+            auto [zx, zz] = roughZoneOffset(a.nativeHome.x, a.nativeHome.z, 5u ^ (a.id * 17u), 35.f, 65.f);
+            zones.push_back({zx, zz, 130.f, 5, ZoneMarkKind::VagueCross});
+            break;
+        }
+    }
+
     return zones;
 }
 } // namespace reserve

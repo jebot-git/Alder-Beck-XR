@@ -1560,7 +1560,9 @@ bool walkable(float x,float z) {
     return true;
 }
 bool animalWalkable(float x,float z,int species) {
-    if(species < 0 || species >= 3) return walkable(x,z);
+    // Stag(0), Doe(1), Boar(2), Fox(4), and Bear(5) can ford shallow creeks; Rabbit(3) stays dry-only.
+    const bool canWade = species >= 0 && species <= 5 && species != 3;
+    if(!canWade) return walkable(x,z);
     if(std::abs(x)>playLimit || std::abs(z)>playLimit) return false;
     if(waterDepth(x,z)>.95f) return false;
     if(groundNormal(x,z).y < .809017f) return false; // max ~36 deg slope for wildlife
@@ -2210,17 +2212,18 @@ void checkHabitat() {
         }
     }
 
-    // Verify species-aware creek wading: Stag/Doe/Boar can wade shallow non-ford creeks,
-    // Rabbits stay dry, and all species remain blocked in deep pond centers.
+    // Verify species-aware creek wading: Stag/Doe/Boar/Fox/Bear can ford shallow non-ford creeks,
+    // Rabbits stay dry, and all 6 species remain blocked in deep pond centers.
     for(float z : {-12.f, 105.f, -155.f}) {
         float cx=river(z);
         require(waterDepth(cx,z)>.20f && waterDepth(cx,z)<.95f,"expected shallow creek center");
         require(!walkable(cx,z) && !animalWalkable(cx,z,3),"rabbit/dry walkable wrongly allowed mid-creek");
-        require(animalWalkable(cx,z,0) && animalWalkable(cx,z,1) && animalWalkable(cx,z,2),
-                "stag/doe/boar animalWalkable wrongly blocked shallow creek");
+        require(animalWalkable(cx,z,0) && animalWalkable(cx,z,1) && animalWalkable(cx,z,2) &&
+                animalWalkable(cx,z,4) && animalWalkable(cx,z,5),
+                "stag/doe/boar/fox/bear animalWalkable wrongly blocked shallow creek");
     }
     for(const auto& pool:pools) {
-        for(int sp=0;sp<4;++sp) {
+        for(int sp=0;sp<6;++sp) {
             require(!animalWalkable(pool.x,pool.z,sp),"animalWalkable wrongly allowed deep pond center");
         }
     }

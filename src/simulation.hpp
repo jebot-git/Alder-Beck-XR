@@ -29,6 +29,18 @@ enum class SignKind : std::uint8_t {
     Blood = 4
 };
 
+enum class BearSpawnMode : std::uint8_t {
+    None = 0,
+    RandomFreeRoam = 1,
+    GuaranteedQuest = 2
+};
+
+enum class AssaultState : std::uint8_t {
+    None = 0,
+    Warning = 1,
+    Charging = 2
+};
+
 const char* signKindName(SignKind kind);
 const char* speciesName(int species);
 
@@ -69,7 +81,7 @@ struct PlayerStats {
     std::array<int, 3> shotsByWeapon{};
     int vitalHits = 0;
     int instantKills = 0;
-    std::array<int, 4> harvestsBySpecies{};
+    std::array<int, 6> harvestsBySpecies{};
     OrganStats organHits{};
     float longestKillM = 0.f;
     float distanceWalkedM = 0.f;
@@ -86,7 +98,8 @@ struct PlayerStats {
         return shotsFired > 0 ? (100.f * float(shotsHit) / float(shotsFired)) : 0.f;
     }
     int totalHarvests() const {
-        return harvestsBySpecies[0] + harvestsBySpecies[1] + harvestsBySpecies[2] + harvestsBySpecies[3];
+        return harvestsBySpecies[0] + harvestsBySpecies[1] + harvestsBySpecies[2] +
+               harvestsBySpecies[3] + harvestsBySpecies[4] + harvestsBySpecies[5];
     }
     const char* ethicalGrade() const;
 };
@@ -172,6 +185,17 @@ struct Animal {
     float stuckTimer = 0.f;
     float bushSoundTimer = 0.f;
     float waterSplashTimer = 0.f;
+    bool lureActive = false;
+    Vec3 lureTarget{};
+    float lureTimer = 0.f;
+    int lureHeardCount = 0;
+    float lureDecayTimer = 0.f;
+
+    // Predator AI (Fox stalking / Bear territorial warning & aggressive assault)
+    AssaultState assaultState = AssaultState::None;
+    float assaultTimer = 0.f;
+    float assaultRoarCooldown = 0.f;
+    std::uint32_t preyAnimalId = 0;
 };
 
 struct Mark {
@@ -204,7 +228,7 @@ struct Shot {
 struct ImpactEvent {
     Vec3 worldPos{};
     Vec3 worldDir{0, 0, -1};
-    int species = -1; // -1 = terrain/tree, 0..3 = animal
+    int species = -1; // -1 = terrain/tree, 0..5 = animal
     Organ organ = Organ::None;
     bool antler = false;
     bool exited = false;
@@ -231,11 +255,17 @@ struct WaterSplashEvent {
     float intensity = 0.f;
 };
 
+enum class ZoneMarkKind : std::uint8_t {
+    Circle = 0,     // standard hand-drawn red sharpie circle + species label
+    VagueCross = 1  // vague hand-drawn sharpie 'X' for active Bear quest broad territory
+};
+
 struct GameZone {
     float x = 0.f;
     float z = 0.f;
     float radius = 135.f;
     int species = 0;
+    ZoneMarkKind markKind = ZoneMarkKind::Circle;
 };
 
 struct PendingPack {
@@ -252,6 +282,9 @@ struct QuestOffer {
     int objectiveCount = 0;
     int rewardBonus = 0;
     bool freeRoam = false;
+    float startHour = 6.5f;
+    WeatherPreset weatherPreset = WeatherPreset::ClearFair;
+    bool adverseConditions = false;
 };
 
 struct ActiveQuest {
@@ -278,7 +311,9 @@ struct HuntSummary {
     const char* grade = "UNRATED";
 };
 
-std::vector<QuestOffer> generateQuestOffers(std::uint32_t seed);
+QuestOffer generateFreeRoamOffer(std::uint32_t seed);
+std::vector<QuestOffer> generateQuestOffers(std::uint32_t seed, bool masterUnlocked = false,
+                                            bool bearQuestCompleted = false);
 
 void advanceShot(Shot&, const Weather&, float);
 
@@ -315,9 +350,14 @@ struct Sim {
     std::uint32_t migrationEpoch = 0;
     float simTime = 0.f;
     ActiveQuest activeQuest{};
+    bool playerMauled = false;
+    bool bearAssaultActive = false;
 
-    explicit Sim(std::uint32_t seed = std::random_device{}(), int day = 272);
+    explicit Sim(std::uint32_t seed = std::random_device{}(), int day = 272,
+                 BearSpawnMode bearMode = BearSpawnMode::RandomFreeRoam);
+    Sim(std::uint32_t seed, BearSpawnMode bearMode);
     void setDay(int day);
+    void applyConditions(float startHour, WeatherPreset preset);
     void startQuest(const QuestOffer& offer);
     void tick(float dt, Vec3 eye, float moveSpeed, Stance stance);
     void tick(float dt, Vec3 eye, bool moving, bool crouch);
@@ -325,6 +365,8 @@ struct Sim {
     void fire(Vec3 eye, Vec3 dir, int gear = 0);
     // Direct realistic ballistic discharge (called by FirearmSystem after chamber validation)
     void fireBallistic(Vec3 muzzlePos, Vec3 muzzleDir, AmmoType ammo, int gear = -1);
+    // Sound a handheld hunting lure (0=Deer, 1=Boar); returns count of animals that heard & reacted.
+    int useLure(Vec3 origin, int lureType, bool cupped = false);
     bool interact(Vec3 eye);
     // Gaze-ray FOV track selection (selects prints inside forward FOV before falling back to underfoot).
     bool interact(Vec3 eye, Vec3 lookDir);

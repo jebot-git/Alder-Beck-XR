@@ -12,6 +12,7 @@ struct SaveSnapshot {
     int equipped = 0;
     bool braced = false;
     int blindIndex = 0;
+    int lureType = 0; // 0 = Deer, 1 = Boar
 };
 
 std::string defaultSavePath();
@@ -28,5 +29,7 @@ bool loadGame(const std::string& path,
               Sim& sim,
               FirearmSystem& firearms,
               std::string* err = nullptr);
+
+bool testSaveGame();
 
 } // namespace reserve

@@ -524,12 +524,47 @@ const std::vector<uint8_t>& FieldMapLogic::terrainRaster() {
 void FieldMapLogic::overlayZones(std::vector<uint8_t>& px, const std::vector<GameZone>& zones) {
     // Hand-drawn translucent red sharpie loops: two slightly different organic
     // strokes per zone with an overshooting tail, plus a scrawled species label.
+    // Active Bear quests use a rough hand-drawn double-stroke sharpie 'X' (no text label).
     const Rgb sharpie{.80f, .09f, .08f};
+    const Rgb crossInk{.64f, .07f, .07f};
+    const Rgb crossDark{.24f, .06f, .06f};
     const float scale = TexSize / (2.f * ReserveHalfM);
     for (std::size_t zi = 0; zi < zones.size(); ++zi) {
         const auto& z = zones[zi];
-        float cx = toPx(z.x), cy = toPx(z.z), R = z.radius * scale;
+        // Strict defense-in-depth: Brown Bear (species 5) NEVER gets a habitat circle or label;
+        // only an explicit VagueCross emitted for an active Bear quest is drawn.
+        if (z.species == 5 && z.markKind != ZoneMarkKind::VagueCross) continue;
+        float cx = toPx(z.x), cy = toPx(z.z);
         float seed = 1.7f * float(zi) + .013f * (z.x - z.z);
+        if (z.markKind == ZoneMarkKind::VagueCross) {
+            const float arm = 16.5f;
+            for (int diag = 0; diag < 2; ++diag) {
+                const float sx = (diag == 0) ? 1.f : -1.f;
+                const float sy = 1.f;
+                for (int stroke = 0; stroke < 2; ++stroke) {
+                    const float ph = seed + 2.7f * float(diag) + 1.9f * float(stroke);
+                    const float offX = stroke ? (1.4f * std::cos(ph)) : 0.f;
+                    const float offY = stroke ? (1.4f * std::sin(ph)) : 0.f;
+                    const float rad = stroke ? 1.05f : 1.75f;
+                    const float alpha = stroke ? .62f : .88f;
+                    const Rgb col = stroke ? crossDark : crossInk;
+                    float prevX = 0.f, prevY = 0.f;
+                    const int steps = 28;
+                    for (int i = 0; i <= steps; ++i) {
+                        float u = -1.f + 2.f * (float(i) / float(steps));
+                        // Organic hand-sketched wobble + slight taper/bow along each sharpie slash
+                        float wob = 1.45f * std::sin(2.4f * u + ph) + .65f * std::cos(5.1f * u - ph);
+                        float x = cx + offX + sx * arm * u - sy * wob * .65f;
+                        float y = cy + offY + sy * arm * u + sx * wob * .65f;
+                        if (i > 0) innerLine(px, prevX, prevY, x, y, rad, col, alpha, 108);
+                        prevX = x;
+                        prevY = y;
+                    }
+                }
+            }
+            continue;
+        }
+        float R = z.radius * scale;
         for (int stroke = 0; stroke < 2; ++stroke) {
             float ph = seed + 2.1f * stroke;
             float start = ph * .7f;
@@ -545,7 +580,7 @@ void FieldMapLogic::overlayZones(std::vector<uint8_t>& px, const std::vector<Gam
                 prevY = y;
             }
         }
-        const char* label = speciesName(z.species);
+        const char* label = (z.species == 4) ? "FOX" : speciesName(z.species);
         std::string text = label ? label : "GAME";
         // Label above the loop when it fits, otherwise on the inward side; always inside the frame.
         innerLabel(px, cx, cy - R - 14.f, cy + R + 6.f, text, 1, 196, 26, 22, 110);
@@ -974,6 +1009,33 @@ bool testFieldMap() {
         for (std::size_t i = 0; i < marked.size(); i += 4)
             if (marked[i] > 150 && marked[i + 1] < 90 && marked[i + 2] < 90) ++red;
         if (red < 400) return fail("sharpie circles missing");
+        // Verify Fox (species 4) zones draw cleanly while Bear (species 5) produces ZERO pixels/labels.
+        auto foxMarked = terrain;
+        FieldMapLogic::overlayZones(foxMarked, {{120.f, -110.f, 130.f, 4}});
+        int foxRed = 0;
+        for (std::size_t i = 0; i < foxMarked.size(); i += 4)
+            if (foxMarked[i] > 150 && foxMarked[i + 1] < 90 && foxMarked[i + 2] < 90) ++foxRed;
+        if (foxRed < 200) return fail("fox zone sharpie circle missing");
+        auto bearExcluded = terrain;
+        FieldMapLogic::overlayZones(bearExcluded, {{0.f, 0.f, 145.f, 5}, {-220.f, 180.f, 130.f, 5}});
+        if (bearExcluded != terrain) return fail("bear circle zone must never draw any pixels or labels on map");
+        // Verify active Bear quest VagueCross draws a rough sharpie 'X' strictly inside the inner frame.
+        auto bearCross = terrain;
+        FieldMapLogic::overlayZones(bearCross, {{180.f, -240.f, 130.f, 5, ZoneMarkKind::VagueCross},
+                                                {-742.f, 742.f, 130.f, 5, ZoneMarkKind::VagueCross}});
+        int crossDiff = 0, crossOutside = 0;
+        const int nCross = FieldMapLogic::TexSize;
+        for (int y = 0; y < nCross; ++y)
+            for (int x = 0; x < nCross; ++x) {
+                std::size_t o = static_cast<std::size_t>((y * nCross + x) * 4);
+                bool changed = bearCross[o] != terrain[o] || bearCross[o + 1] != terrain[o + 1] ||
+                               bearCross[o + 2] != terrain[o + 2];
+                if (!changed) continue;
+                bool inner = x >= FieldMapLogic::InnerMin && x <= FieldMapLogic::InnerMax &&
+                             y >= FieldMapLogic::InnerMin && y <= FieldMapLogic::InnerMax;
+                (inner ? crossDiff : crossOutside)++;
+            }
+        if (crossOutside != 0 || crossDiff < 120) return fail("bear vague cross sharpie X failed or crossed border");
         // Edge and corner zones: strokes and labels must stay inside the inner frame.
         auto edged = terrain;
         std::vector<GameZone> edgeZones{{-745.f, -745.f, 160.f, 0}, {740.f, 0.f, 150.f, 1},

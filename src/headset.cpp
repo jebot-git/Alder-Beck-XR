@@ -129,11 +129,13 @@ struct Rig {
     bool smoothTurn=true, leftHanded=false;
     bool orientationSet=false, turned=false, transferArmed=false;
     bool externalGripControl=false, externalForendCarry=false, externalOffhandBusy=false;
-    bool rightHandAction=false, actionHoldLatched=false, pumpSliding=false;
+    bool rightHandAction=false, actionHoldLatched=false, pumpSliding=false, pumpHoldLatched=false;
     bool stockSuppressed=false;
     Vec3 forendAnchor{0,0,-.25f};
     Vec3 heldRearOffset{}, heldUp{0,1,0};
     float heldForendZ=-.25f;
+    XrQuaternionf pumpStartDomQ{0,0,0,1};
+    XrQuaternionf pumpStartToolQ{0,0,0,1};
     int currentStance=0; // 0=Standing, 1=Crouching, 2=Prone
     enum class Grip { Released, Prop, Supply };
     Grip grip=Grip::Released;
@@ -194,6 +196,12 @@ struct Rig {
         auto torso=avp::poseMatrix(head);
         auto rot=avp::rotation(torsoYawOf(torso));
         return xyz(head.position)+rotateVector(rot,{0.f,-.28f,-.09f});
+    }
+    // Literal right-hip hunting lure holster (torso yaw only, independent of handedness).
+    Vec3 localRightHipLure() const {
+        auto torso=avp::poseMatrix(head);
+        auto rot=avp::rotation(torsoYawOf(torso));
+        return xyz(head.position)+rotateVector(rot,{.20f,-.44f,-.02f});
     }
 
     void sampleHands(avp::Tracking& t,bool focused){
@@ -314,6 +322,7 @@ struct Rig {
         if(!t.headValid) {
             primed=turned=orientationSet=transferArmed=squeezeWasHeld=shoulderEngaged=false;
             actionHoldLatched=false;
+            pumpHoldLatched=false;
             grip=Grip::Released;
             arms={};wasOptical={};pinch={};
             prevButtons={};prevHandValid={};handVel={};handAngVel={};
@@ -484,11 +493,27 @@ struct Rig {
                 if(grip==Grip::Prop) {
                     if(externalGripControl) {
                         if(pumpSliding) {
-                            // While racking the shotgun pump along its rail, keep the
-                            // receiver stabilized on the firing hand so short-lever-arm
-                            // offhand axial/lateral pump motion never tilts the barrel.
+                            // While racking the shotgun pump along its rail, preserve smooth orientation
+                            // continuity from the pre-pump stabilized aim frame (applying only the dominant
+                            // hand's relative rotation delta) so the barrel never jumps upward to raw controller tilt.
+                            if(orientationSet) {
+                                if(!pumpHoldLatched) {
+                                    pumpStartDomQ=sample.orientation;
+                                    pumpStartToolQ=tool.orientation;
+                                    pumpHoldLatched=true;
+                                }
+                                auto dq=iron::normalized(iron::compose(
+                                    iron::normalized(toQuat(sample.orientation)),
+                                    hand::inverse(iron::normalized(toQuat(pumpStartDomQ)))));
+                                auto qOut=iron::normalized(iron::compose(dq,iron::normalized(toQuat(pumpStartToolQ))));
+                                sample.orientation={qOut.x,qOut.y,qOut.z,qOut.w};
+                            }
                             latchTime=std::max(latchTime,.08f);
                         } else {
+                            if(pumpHoldLatched) {
+                                pumpHoldLatched=false;
+                                latchTime=std::max(latchTime,.08f);
+                            }
                             avp::Matrix aimFrame=avp::identity;
                             if(firearmAimFrame(xyz(primaryGrip.position),xyz(offhand.position),
                                                uprightHint,forendAnchor,xyz(sample.position),aimFrame)) {
@@ -496,10 +521,13 @@ struct Rig {
                             }
                         }
                     } else {
+                        pumpHoldLatched=false;
                         carryFrame(primaryGrip,offhand,handsFrame);
                         sample.orientation=quaternion(avp::multiply(handsFrame,relativeProp));
                     }
                     releaseTime=0;
+                } else {
+                    pumpHoldLatched=false;
                 }
                 // Spin-free shoulder-anchored virtual stock:
                 // - Uses pitch-invariant torsoYaw for shoulder pocket.
@@ -550,6 +578,7 @@ struct Rig {
         } else {
             shoulderEngaged=false;
             actionHoldLatched=false;
+            pumpHoldLatched=false;
         }
         prevHeadPos=xyz(head.position);
         orientationSet=(right || actionHoldLatched)&&focused;
@@ -580,6 +609,7 @@ struct Rig {
         result.weaponSlingPos=transformPoint(base,localWeaponSling());
         result.mouthPos=transformPoint(base,localMouth());
         result.chestBinoPos=transformPoint(base,localChestBino());
+        result.rightHipLurePos=transformPoint(base,localRightHipLure());
         result.headUp=rotateVector(result.head,{0,1,0});
         result.headForward=forward(result.head);
         result.arms=&arms;
@@ -672,7 +702,7 @@ void Headset::setExternalGripControl(bool enabled) {
     impl->rig.externalGripControl=enabled;
     if(!enabled) {
         impl->rig.externalForendCarry=impl->rig.externalOffhandBusy=false;
-        impl->rig.rightHandAction=impl->rig.actionHoldLatched=impl->rig.pumpSliding=false;
+        impl->rig.rightHandAction=impl->rig.actionHoldLatched=impl->rig.pumpSliding=impl->rig.pumpHoldLatched=false;
     }
 }
 void Headset::setForendCarry(bool active,Vec3 forendLocal,bool offhandBusy,bool pumpSliding) {
@@ -703,6 +733,7 @@ void Headset::setLeftHanded(bool left) {
         impl->rig.leftHanded=left;
         impl->rig.shoulderEngaged=false;
         impl->rig.actionHoldLatched=false;
+        impl->rig.pumpHoldLatched=false;
         impl->rig.orientationSet=false;
         impl->rig.grip=Rig::Grip::Released;
     }
@@ -941,6 +972,54 @@ int testHeadset() {
     auto pumpWobble=pump.pose({},0);
     check(pumpWobble.twoHanded&&std::abs(pumpWobble.aimDirection.x)<.01f&&std::abs(pumpWobble.aimDirection.y)<.01f);
 
+    // Realistic +20 deg upward-pitched dominant controller grip with virtual stock engaged:
+    // firing (pumpSliding == false) must keep stock engaged with ZERO pitch jump, AND transitioning
+    // pumpSliding false -> true (deliberate rearward pump) must have < 1 deg pitch discontinuity!
+    {
+        Rig sg;
+        sg.externalGripControl=true;
+        XrPosef shHead{{0,0,0,1},{0,1.6f,0}};
+        avp::Tracking st{};
+        st.headValid=st.valid[1]=st.gripValid[0]=true;
+        const float pitch20=20.f*(iron::pi/180.f);
+        st.hands[1]={{std::sin(pitch20*.5f),0,0,std::cos(pitch20*.5f)},{.165f,1.415f,-.26f}};
+        st.grips[0]={{0,0,0,1},{.165f,1.459f,-.525f}};
+        sg.forendAnchor={0,.044f,-.265f};
+        sg.update(st,shHead,true,.011f);
+        st.inventory=true;
+        sg.externalForendCarry=true;
+        sg.update(st,shHead,true,.011f);
+        st.inventory=false;
+        for(int i=0;i<20;++i) sg.update(st,shHead,true,.011f);
+        auto preFire=sg.pose({},0);
+        check(preFire.braced&&preFire.shoulderBraced&&preFire.twoHanded);
+        check(std::abs(preFire.aimDirection.y)<.03f); // leveled by two-hand + virtual stock despite +20 deg controller pitch
+
+        // Fire shot (pumpSliding remains false, stockSuppressed remains false) -> ZERO upward jump!
+        st.fire=true;
+        sg.update(st,shHead,true,.011f);
+        st.fire=false;
+        sg.update(st,shHead,true,.011f);
+        auto postFire=sg.pose({},0);
+        check(postFire.shoulderBraced&&iron::dot(preFire.aimDirection,postFire.aimDirection)>.9998f);
+
+        // Now player deliberately pulls pump rearward: pumpSliding & stockSuppressed engage simultaneously.
+        sg.pumpSliding=true;
+        sg.stockSuppressed=true;
+        st.grips[0].position.z+=.040f;
+        sg.update(st,shHead,true,.011f);
+        auto pumpStart=sg.pose({},0);
+        // Angle delta across false -> true pump transition must be < 1 deg (cos(1 deg) = 0.999848)
+        check(!pumpStart.shoulderBraced&&iron::dot(postFire.aimDirection,pumpStart.aimDirection)>.9998f);
+        // Continue pulling back with offhand wobble -> still no upward jump to +20 deg controller tilt!
+        for(int i=0;i<6;++i){
+            st.grips[0].position={.190f,1.430f,-.460f+.008f*float(i)};
+            sg.update(st,shHead,true,.011f);
+        }
+        auto pumpMid=sg.pose({},0);
+        check(iron::dot(postFire.aimDirection,pumpMid.aimDirection)>.999f&&std::abs(pumpMid.aimDirection.y)<.04f);
+    }
+
     // Optical hand tracking: physical pinch, no weapon-button shortcuts, menu & stock.
     Rig optical;
     t={};
@@ -997,7 +1076,12 @@ int testHeadset() {
         auto lp=lh.pose({0,1.6f,0},0.f);
         check(lp.shoulderPos.x<0.f&&lp.pouchPos.x>0.f);
         check(lp.shoulderMapPos.x>0.f&&lp.weaponSlingPos.x<0.f);
+        check(lp.rightHipLurePos.x>0.15f&&lp.rightHipLurePos.y<1.3f);
         check(std::abs(lp.gear[12]-(-.22f))<.01f);
+        Rig rh;
+        rh.update(lt,lhead,true,.011f);
+        auto rp=rh.pose({0,1.6f,0},0.f);
+        check(rp.rightHipLurePos.x>0.15f&&std::abs(rp.rightHipLurePos.x-lp.rightHipLurePos.x)<1e-4f);
     }
     return 0;
 }

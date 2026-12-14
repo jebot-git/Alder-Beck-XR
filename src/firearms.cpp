@@ -514,6 +514,9 @@ bool FirearmSystem::shouldDisengageVirtualStock() const {
     if (w.kind == WeaponKind::LeverRifle && w.leverPos > 0.15f) {
         return true;
     }
+    if (w.kind == WeaponKind::PumpShotgun && !w.slideLocked && w.pumpTravel > 0.15f) {
+        return true;
+    }
     return false;
 }
 
@@ -523,7 +526,7 @@ bool FirearmSystem::isPumpingShotgun() const {
     return w.kind == WeaponKind::PumpShotgun &&
            offhand_.activeGrab == GrabZone::Forend &&
            !w.slideLocked &&
-           w.pumpTravel > 0.04f;
+           w.pumpTravel > 0.15f;
 }
 
 int FirearmSystem::beltPouchSlot(const FirearmInput& in, iron::Vec3 handWorldPos) const {
@@ -1211,7 +1214,7 @@ void FirearmSystem::update(const FirearmInput& in, float dt) {
         rightHand_ = {};
         stepRecoil(dt, false, false);
 
-        if (in.focused && in.right.valid) {
+        if (in.focused && in.right.valid && !in.dominantOccupiedExternally) {
             bool inSlingZone = iron::length(in.right.pos - in.weaponSlingPos) <= 0.22f;
             if (inSlingZone && !slingHovered_) {
                 haptic(1, 0.14f, 8);
@@ -1396,9 +1399,17 @@ void FirearmSystem::update(const FirearmInput& in, float dt) {
         } else if (offhand_.activeGrab == GrabZone::Forend) {
             offhand_.forendTwoHanded = true;
             if (w.kind == WeaponKind::PumpShotgun) {
-                float deltaZ = leftLocal.z - grabStartLocal_.z;
-                float target = grabStartAction_ + deltaZ / kPumpTravelMaxM;
-                applyPumpPosition(w, target, in.weaponPose, 0);
+                if (w.slideLocked && w.pumpTravel < 0.05f) {
+                    // Continuously re-anchor forend origin while slide is locked so pre-fire
+                    // shoulder/stance preload never trips pumpTravel > 0 the instant a shot fires.
+                    grabStartLocal_ = leftLocal;
+                    grabStartAction_ = 0.f;
+                    applyPumpPosition(w, 0.f, in.weaponPose, 0);
+                } else {
+                    float deltaZ = leftLocal.z - grabStartLocal_.z;
+                    float target = grabStartAction_ + deltaZ / kPumpTravelMaxM;
+                    applyPumpPosition(w, target, in.weaponPose, 0);
+                }
             }
             offhand_.hasIkTarget = true;
             offhand_.ikLocalPos = grabZoneLocalAnchor(currentGear_, GrabZone::Forend);
@@ -1476,7 +1487,13 @@ void FirearmSystem::update(const FirearmInput& in, float dt) {
                     haptic(1, 0.10f, 18); // soft dull tap: cannot fire while wading in water
                 }
             } else {
+                bool wasSlideLocked = (w.kind == WeaponKind::PumpShotgun && w.slideLocked);
                 handleFire(w, in);
+                if (wasSlideLocked && !w.slideLocked && offhand_.activeGrab == GrabZone::Forend) {
+                    grabStartLocal_ = leftLocal;
+                    grabStartAction_ = 0.f;
+                }
+                offhand_.disengageVirtualStock = shouldDisengageVirtualStock();
             }
         }
     }
@@ -2280,7 +2297,8 @@ bool testFirearms() {
         if (sys.shouldDisengageVirtualStock())
             return fail("virtual stock stayed disengaged after bolt closed and locked");
 
-        // Two-hand forend aiming on pump shotgun (closed) keeps virtual stock engaged
+        // Two-hand forend aiming on pump shotgun (closed) keeps virtual stock engaged,
+        // even with a 10mm pre-fire rearward support-hand drift and right through firing!
         sys.equip(2);
         in.left.pos = firearmAnchors(WeaponKind::PumpShotgun).forend;
         in.left.squeezePressed = true;
@@ -2288,6 +2306,42 @@ bool testFirearms() {
         sys.update(in, 1.f / 90.f);
         if (!sys.offhand().forendTwoHanded || sys.shouldDisengageVirtualStock())
             return fail("virtual stock wrongly disengaged during normal 2-hand shotgun aiming");
+        in.left.squeezePressed = false;
+        // Pre-fire rearward support-hand preload (+10mm) while slide is locked
+        in.left.pos.z += 0.010f;
+        sys.update(in, 1.f / 90.f);
+        if (sys.isPumpingShotgun() || sys.shouldDisengageVirtualStock())
+            return fail("pre-fire locked shotgun preload wrongly engaged pumping or disengaged stock");
+        // Fire live shell while holding forend with 10mm pre-fire drift -> virtual stock MUST stay engaged!
+        in.right.triggerPressed = true;
+        in.right.triggerHeld = true;
+        sys.update(in, 1.f / 90.f);
+        in.right.triggerPressed = false;
+        in.right.triggerHeld = false;
+        sys.update(in, 1.f / 90.f);
+        if (sys.active().chamber != ChamberState::Spent || sys.active().slideLocked)
+            return fail("pump shotgun fire test did not unlock slide");
+        if (sys.isPumpingShotgun() || sys.shouldDisengageVirtualStock() || sys.offhand().disengageVirtualStock)
+            return fail("virtual stock wrongly disengaged on firing pump shotgun!");
+        // Slight post-shot recoil twitch (+8mm < 13mm breakaway) must still keep virtual stock engaged
+        in.left.pos.z += 0.008f;
+        sys.update(in, 1.f / 90.f);
+        if (sys.isPumpingShotgun() || sys.shouldDisengageVirtualStock())
+            return fail("minor post-shot twitch wrongly disengaged shotgun virtual stock");
+        // Pulling pump rearward > 1.5cm (total +22mm from post-fire anchor) engages pumping & disengages stock
+        in.left.pos.z += 0.014f;
+        sys.update(in, 1.f / 90.f);
+        if (!sys.isPumpingShotgun() || !sys.shouldDisengageVirtualStock() || !sys.offhand().disengageVirtualStock)
+            return fail("deliberate rearward pump stroke did not engage pumping & disengage virtual stock");
+        // Complete full rack back & push forward -> re-locks slide & re-engages virtual stock
+        in.left.pos.z += 0.070f;
+        sys.update(in, 1.f / 90.f);
+        in.left.pos.z = firearmAnchors(WeaponKind::PumpShotgun).forend.z + 0.010f;
+        sys.update(in, 1.f / 90.f);
+        if (!sys.active().slideLocked || sys.isPumpingShotgun() || sys.shouldDisengageVirtualStock())
+            return fail("returning pump forward did not re-lock slide & re-engage virtual stock");
+        in.left.squeezeHeld = false;
+        sys.update(in, 1.f / 90.f);
 
         // Lever-action right-hand cycling (grip released + trigger held) disengages virtual stock
         sys.equip(0);
@@ -2451,9 +2505,19 @@ bool testFirearms() {
             hasEvent(sys, FirearmEventType::DryFire))
             return fail("stashed weapon fired or recovered away from sling");
 
-        // Reach dominant hand behind shoulder to weaponSlingPos -> hover tick then squeeze recovers!
+        // While dominantOccupiedExternally is true (e.g. holding hunting lure), raising hand to sling must NOT unstash
         in.right.triggerPressed = false;
         in.right.triggerHeld = false;
+        in.right.pos = in.weaponSlingPos;
+        in.dominantOccupiedExternally = true;
+        in.right.squeezePressed = true;
+        in.right.squeezeHeld = true;
+        sys.update(in, 1.f / 90.f);
+        if (!sys.isWeaponStashed() || hasEvent(sys, FirearmEventType::WeaponUnstashed))
+            return fail("dominantOccupiedExternally failed to suppress behind-shoulder weapon unstash");
+        in.dominantOccupiedExternally = false;
+
+        // Reach dominant hand behind shoulder to weaponSlingPos -> hover tick then squeeze recovers!
         in.right.squeezePressed = false;
         in.right.squeezeHeld = false;
         in.right.pos = in.weaponSlingPos;

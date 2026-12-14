@@ -77,6 +77,7 @@ add_library(vhunt SHARED
   "${ROOT}/src/lodge.cpp"
   "${ROOT}/src/field_map.cpp"
   "${ROOT}/src/binoculars.cpp"
+  "${ROOT}/src/hunting_lure.cpp"
   "${ROOT}/src/gloves.cpp"
   "${ROOT}/src/sound.cpp"
   "${ROOT}/src/effects.cpp"

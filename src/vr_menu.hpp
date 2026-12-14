@@ -28,7 +28,7 @@ struct VrMenuStats {
     int vitalHits = 0;
     int instantKills = 0;
     std::array<int, 3> shotsByWeapon{};
-    std::array<int, 4> harvestsBySpecies{}; // Stag, Doe, Boar, Rabbit
+    std::array<int, 6> harvestsBySpecies{}; // Stag, Doe, Boar, Rabbit, Fox, Bear
     int organBrain = 0, organSpine = 0, organHeart = 0, organLungs = 0;
     int organLiver = 0, organGut = 0, organBone = 0, organFlesh = 0;
     float longestKillM = 0.f;
@@ -36,6 +36,7 @@ struct VrMenuStats {
     float timePlayedSec = 0.f;
     int tracksInspected = 0;
     int huntScore = 0;
+    int careerScore = 0;
     int cleanKills = 0;
     int ethicalKills = 0;
     int multiShotKills = 0;
@@ -119,6 +120,7 @@ private:
     int lastTracks_ = -1;
     int lastHarvests_ = -1;
     int lastHuntScore_ = 0;
+    int lastCareerScore_ = -1;
     int lastUnrecovered_ = -1;
 
     std::vector<Button> buttonsFor(const VrMenuStats& stats) const;

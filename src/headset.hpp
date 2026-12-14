@@ -52,6 +52,8 @@ struct XrPlayer {
     iron::Vec3 weaponSlingPos{};
     // Pitch-invariant upper-chest binocular harness slot (world space): head + torsoYaw*(0,-0.28,-0.09).
     iron::Vec3 chestBinoPos{};
+    // Pitch-invariant literal right-hip hunting lure holster (world space): head + torsoYaw*(+0.20,-0.44,-0.02).
+    iron::Vec3 rightHipLurePos{};
     iron::Vec3 headUp{0,1,0}, headForward{0,0,-1};
     std::array<HandState,2> hands{};
     const std::array<vesper::hands::ArmPose,2>* arms=nullptr;

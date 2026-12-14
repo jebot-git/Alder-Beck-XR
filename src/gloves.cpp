@@ -1,9 +1,11 @@
 #include "gloves.hpp"
+#include "md3.hpp"
 #include "paths.hpp"
 #include "tga.hpp"
 #include "texture_mips.hpp"
 #include <algorithm>
 #include <cmath>
+#include <filesystem>
 #include <fstream>
 
 namespace reserve {
@@ -176,12 +178,72 @@ Hands::Hands(iron::MeshRenderer& driver):renderer(driver){
     shoulderCapTriangles.resize(shoulderCapSource[0].size()+shoulderCapSource[1].size());
     if(!shoulderCapTriangles.empty()) shoulderCapMesh=renderer.upload(shoulderCapTriangles);
     shoulderCapTriangles.clear();
+
+    // Load Full Player Hunting Jacket torso MD3 + hybrid tintable/trim TGA (eye-relative: Y - 1.66 m
+    // so shoulders align 1:1 with assets/hands/rig.json UpperArm {±0.20, -0.21, 0.00} relative to eye).
+    const std::filesystem::path jacketModelPath=assetPath("hands/jacket_torso.md3");
+    const std::filesystem::path jacketTexPath=assetPath("hands/jacket_torso.tga");
+    if(std::filesystem::exists(jacketModelPath)&&std::filesystem::exists(jacketTexPath)){
+        vesper::md3::Model jModel(jacketModelPath);
+        if(!jModel.surfaces().empty()&&jModel.frameCount()>0){
+            const auto& surf=jModel.surfaces()[0];
+            const auto pose=jModel.sample(0,0.f);
+            constexpr float kStandingEyeY=1.66f;
+            jacketSource.reserve(surf.triangles.size()*3);
+            for(const auto& tri:surf.triangles){
+                for(auto k:tri){
+                    if(k>=pose.positions.size()||k>=pose.normals.size()||k>=surf.uv.size()) continue;
+                    const auto& p=pose.positions[k];
+                    const auto& n=pose.normals[k];
+                    jacketSource.push_back({
+                        {p[0],p[1]-kStandingEyeY,p[2]},
+                        {n[0],n[1],n[2]},
+                        surf.uv[k][0],
+                        surf.uv[k][1]
+                    });
+                }
+            }
+            auto jImg=iron::decodeTga(jacketTexPath);
+            for(size_t i=3;i<jImg.pixels.size();i+=4) jImg.pixels[i]=0;
+            glGenTextures(1,&jacketTexture);
+            glBindTexture(GL_TEXTURE_2D,jacketTexture);
+            iron::uploadRgbaTexture(jImg.width,jImg.height,jImg.pixels.data(),GL_LINEAR_MIPMAP_LINEAR);
+            glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_NEAREST);
+            rebuildJacketMesh();
+            if(!jacketTriangles.empty()){
+                jacketMesh=renderer.upload(jacketTriangles);
+            }
+        }
+    }
+}
+
+void Hands::rebuildJacketMesh(){
+    if(jacketSource.empty()) return;
+    jacketTriangles.clear();
+    jacketTriangles.reserve(jacketSource.size());
+    for(const auto& jv:jacketSource){
+        float light=.74f+.38f*std::max(0.f,iron::dot(iron::unit(jv.normal),{-.45f,.85f,.25f}));
+        // Cloth region (v < 0.72) + pocket/placket cloth swatch (v >= 0.72, u < 0.25) tint with
+        // the player's 16-color jacket swatch; corduroy collar, dark lining & antique brass stay rich!
+        const bool isCloth=(jv.v<.72f)||(jv.u<.25f);
+        const Vec3 tint=isCloth?sleeveColor:Vec3{1.f,1.f,1.f};
+        jacketTriangles.push_back({jv.position,tint*light,jv.u,jv.v,2,0});
+    }
+    if(jacketMesh.vbo){
+        jacketMesh.count=GLsizei(jacketTriangles.size());
+        glBindBuffer(GL_ARRAY_BUFFER,jacketMesh.vbo);
+        if(jacketMesh.count){
+            glBufferSubData(GL_ARRAY_BUFFER,0,jacketTriangles.size()*sizeof(iron::WorldVertex),jacketTriangles.data());
+        }
+    }
 }
 
 Hands::~Hands(){
     renderer.release(mesh);
     renderer.release(shoulderCapMesh);
+    renderer.release(jacketMesh);
     glDeleteTextures(1,&texture);
+    if(jacketTexture) glDeleteTextures(1,&jacketTexture);
 }
 void Hands::update(const XrPlayer& player){
     update(player,{});
@@ -321,10 +383,27 @@ void Hands::update(const XrPlayer& player,const std::array<HandPoseOverride,2>& 
         glBufferSubData(GL_ARRAY_BUFFER,0,shoulderCapTriangles.size()*sizeof(iron::WorldVertex),shoulderCapTriangles.data());
     }
 }
-void Hands::draw(iron::MeshFrame frame,const XrPlayer& player)const{
+void Hands::draw(iron::MeshFrame frame,const XrPlayer& player,bool drawJacketBody)const{
+    if(drawJacketBody&&jacketMesh.count>0&&jacketTexture){
+        Vec3 anchor=player.eye;
+        if(iron::length(anchor)<1e-5f){
+            anchor={player.head[12],player.head[13],player.head[14]};
+        }
+        float rx=player.head[0], rz=player.head[2];
+        float torsoYaw=std::hypot(rx,rz)>.25f
+            ? std::atan2(-rz,rx)
+            : std::atan2(player.head[8],player.head[10]);
+        auto jf=frame;
+        jf.pose=avp::multiply(avp::translation(anchor.x,anchor.y,anchor.z),avp::rotation(torsoYaw));
+        jf.psxAtlas=jacketTexture;
+        renderer.draw(jacketMesh,jf);
+    }
     frame.pose=player.space;
     frame.psxAtlas=texture;
     renderer.draw(mesh,frame);
-    if(shoulderCapMesh.count>0) renderer.draw(shoulderCapMesh,frame);
+    // In Lodge Mirror (`drawJacketBody == true`), the tailored jacket torso envelops both
+    // proximal shoulders seamlessly so egg-dome caps are skipped; in FP (`drawJacketBody == false`),
+    // keep shoulderCapMesh active to close off the floating first-person sleeve ends cleanly.
+    if(!drawJacketBody&&shoulderCapMesh.count>0) renderer.draw(shoulderCapMesh,frame);
 }
 }

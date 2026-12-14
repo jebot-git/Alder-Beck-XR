@@ -136,6 +136,7 @@ add_executable(vhunt
     "${root}/src/lodge.cpp"
     "${root}/src/field_map.cpp"
     "${root}/src/binoculars.cpp"
+    "${root}/src/hunting_lure.cpp"
     "${root}/src/gloves.cpp"
     "${root}/src/sound.cpp"
     "${root}/src/effects.cpp"

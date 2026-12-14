@@ -32,6 +32,7 @@ void ActorArt::initAnatomyAnchors(const std::filesystem::path& path) {
     isStag = (stem == "stag");
     const bool isDeer = isStag || (stem == "doe");
     const bool isRabbit = (stem == "rabbit");
+    const bool isFox = (stem == "fox");
 
     const auto& surf = model.surfaces()[0];
     const auto pose = model.sample(0, 0.f);
@@ -52,6 +53,7 @@ void ActorArt::initAnatomyAnchors(const std::filesystem::path& path) {
         if (isAntlerVertex(k)) continue;
         Vec3 p = toVec(pose.positions[k]);
         if (isRabbit && p.y > 0.25f) continue; // exclude tall ears from body bounds
+        if (isFox && p.z > 0.26f) continue;    // exclude long +Z brush tail from body bounds
         bodyVerts.push_back(k);
         minZ = std::min(minZ, p.z);
         maxZ = std::max(maxZ, p.z);
@@ -110,18 +112,19 @@ void ActorArt::initAnatomyAnchors(const std::filesystem::path& path) {
     // Region 0: Head
     regionAnchors[0] = pickTriple([&](size_t k, Vec3 p) {
         if (isDeer) return isHeadTile(k);
-        return p.z <= minZ + 0.36f * spanZ && p.y >= (isRabbit ? 0.12f : 0.28f);
+        float minHeadY = isRabbit ? 0.12f : (isFox ? 0.22f : 0.28f);
+        return p.z <= minZ + 0.36f * spanZ && p.y >= minHeadY;
     });
     // Region 1: Thorax
     regionAnchors[1] = pickTriple([&](size_t k, Vec3 p) {
         if (isDeer && isHeadTile(k)) return false;
-        float minTorsoY = isRabbit ? 0.06f : (maxY * 0.36f);
+        float minTorsoY = isRabbit ? 0.06f : (isFox ? maxY * 0.34f : maxY * 0.36f);
         return p.z >= minZ + 0.24f * spanZ && p.z <= minZ + 0.58f * spanZ && p.y >= minTorsoY;
     });
     // Region 2: Abdomen
     regionAnchors[2] = pickTriple([&](size_t k, Vec3 p) {
         if (isDeer && isHeadTile(k)) return false;
-        float minTorsoY = isRabbit ? 0.05f : (maxY * 0.36f);
+        float minTorsoY = isRabbit ? 0.05f : (isFox ? maxY * 0.34f : maxY * 0.36f);
         return p.z >= minZ + 0.55f * spanZ && p.y >= minTorsoY;
     });
 
@@ -223,7 +226,8 @@ vesper::md3::Pose ActorArt::sampleAnimalPose(size_t surfaceIndex, float anim, co
         const float zMin = bounds.minimum[2], zSpan = std::max(.05f, bounds.maximum[2] - zMin);
         const float yMax = std::max(.08f, bounds.maximum[1]);
         const float breath = std::sin(animal->sleepPhase) * sleepDepth;
-        const float tuck = sleepDepth * (animal->species == 3 ? .018f : animal->species == 2 ? .055f : .135f);
+        static constexpr float kTuck[6] = {.135f, .135f, .055f, .018f, .035f, .075f};
+        const float tuck = sleepDepth * kTuck[std::clamp(animal->species, 0, 5)];
         for (auto& pos : p.positions) {
             float along = std::clamp((pos[2] - zMin) / zSpan, 0.f, 1.f);
             // Rhythmic ribcage expansion/rise across thorax (along in ~0.25..0.68)
@@ -309,9 +313,9 @@ AnimalBasis computeAnimalBasis(const Animal& animal) {
     Vec3 back = norm3(cross3(right, up), {s, 0.f, c});
 
     // Contour lift over convex hillside curvature so nose, rump, flanks, and fallen antlers never bury.
-    int sp = std::clamp(animal.species, 0, 3);
-    static constexpr float halfLen[4] = {.78f, .62f, .52f, .22f};
-    static constexpr float halfWid[4] = {.38f, .30f, .26f, .12f};
+    int sp = std::clamp(animal.species, 0, 5);
+    static constexpr float halfLen[6] = {.78f, .62f, .52f, .22f, .48f, .92f};
+    static constexpr float halfWid[6] = {.38f, .30f, .26f, .12f, .14f, .38f};
     const float hl = halfLen[sp];
     const float hw = (animal.state == Fall || animal.state == Rest) ? halfWid[sp] : (halfWid[sp] * .65f);
     float liftY = 0.f;
@@ -324,7 +328,8 @@ AnimalBasis computeAnimalBasis(const Animal& animal) {
         liftY = std::max(liftY, gh - planeY);
     }
     if (animal.state == Fall || animal.state == Rest) {
-        liftY += (sp == 3 ? .012f : .024f);
+        static constexpr float kRestLift[6] = {.024f, .024f, .024f, .012f, .016f, .030f};
+        liftY += kRestLift[sp];
     }
     liftY = std::clamp(liftY, 0.f, .38f);
 
@@ -580,8 +585,11 @@ void GroundShadows::draw(iron::MeshRenderer& r, iron::MeshFrame frame, const Sim
     iron::WorldMesh shapes;
     for (const auto& a : sim.animals) {
         if (a.recovered || planar(eye, a.p) > 64) continue;
-        float halfWidth = a.species == 3 ? .22f : a.species == 2 ? .48f : .54f;
-        float halfLength = a.species == 3 ? .36f : a.species == 2 ? .86f : 1.04f;
+        static constexpr float kShadowW[6] = {.54f, .54f, .48f, .22f, .22f, .58f};
+        static constexpr float kShadowL[6] = {1.04f, 1.04f, .86f, .36f, .56f, 1.15f};
+        int sp = std::clamp(a.species, 0, 5);
+        float halfWidth = kShadowW[sp];
+        float halfLength = kShadowL[sp];
         auto point = [&](float u, float v) {
             float dx = (2 * u - 1) * halfWidth, dz = (2 * v - 1) * halfLength;
             float x = a.p.x + dx * std::cos(a.yaw) + dz * std::sin(a.yaw) + halfWidth * .16f;
@@ -688,7 +696,18 @@ void drawSign(iron::MeshRenderer& renderer, const iron::MeshFrame& frame, const 
                 break;
             case SignKind::Droppings: {
                 Vec3 fresh{.13f, .095f, .058f};
-                if (sign.species == 2) {
+                if (sign.species == 5) {
+                    // Brown Bear: heavy broad omnivore scat mound
+                    disc(-.052f, -.025f, .066f, .052f, fresh * .88f, .027f);
+                    disc(.048f, .032f, .060f, .048f, fresh * .96f, .027f);
+                    disc(.006f, -.070f, .050f, .042f, fresh * .84f, .027f);
+                    disc(-.018f, .055f, .044f, .038f, fresh * .92f, .027f);
+                } else if (sign.species == 4) {
+                    // Red Fox: slender tapered canine scat twist
+                    disc(-.012f, -.026f, .016f, .034f, fresh * .95f, .025f);
+                    disc(.010f, .024f, .013f, .028f, fresh * 1.05f, .025f);
+                    disc(.018f, .056f, .008f, .014f, fresh * .90f, .025f);
+                } else if (sign.species == 2) {
                     // Boar: larger dark clumped scat
                     disc(-.035f, -.02f, .045f, .036f, fresh, .026f);
                     disc(.032f, .025f, .042f, .034f, fresh * 1.08f, .026f);
@@ -726,7 +745,23 @@ void drawSign(iron::MeshRenderer& renderer, const iron::MeshFrame& frame, const 
             case SignKind::Footprint:
             default: {
                 float sc = std::clamp(sign.scale, .8f, 1.3f);
-                if (sign.species == 3) {
+                if (sign.species == 5) {
+                    // Brown Bear: broad 5-toe plantigrade pad + fanned toes + distinct claw imprints (-Z forward)
+                    disc(0.f, .030f * sc, .072f * sc, .056f * sc, soil);
+                    constexpr float toeX[5] = {-.066f, -.034f, 0.f, .034f, .064f};
+                    constexpr float toeZ[5] = {-.024f, -.044f, -.052f, -.045f, -.028f};
+                    for (int t = 0; t < 5; ++t) {
+                        disc(toeX[t] * sc, toeZ[t] * sc, .018f * sc, .022f * sc, soil);
+                        disc(toeX[t] * sc, (toeZ[t] - .030f) * sc, .007f * sc, .012f * sc, soil * .85f);
+                    }
+                } else if (sign.species == 4) {
+                    // Red Fox: narrow oval 4-toe canine pawprint (triangular metacarpal pad + 4 arched toes)
+                    disc(0.f, .020f * sc, .020f * sc, .016f * sc, soil);
+                    disc(-.010f * sc, -.024f * sc, .009f * sc, .014f * sc, soil);
+                    disc(.010f * sc, -.024f * sc, .009f * sc, .014f * sc, soil);
+                    disc(-.023f * sc, -.004f * sc, .008f * sc, .012f * sc, soil);
+                    disc(.023f * sc, -.004f * sc, .008f * sc, .012f * sc, soil);
+                } else if (sign.species == 3) {
                     // Rabbit Y-shaped bounding track: longer hind prints forward (-Z), smaller front staggered rear (+Z)
                     for (float side : {-1.f, 1.f})
                         disc(side * .055f, -.065f, .024f, .054f, soil);

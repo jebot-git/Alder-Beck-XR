@@ -33,7 +33,7 @@ add_executable(vhunt
   src/main.cpp src/headset.cpp src/weather.cpp src/atmosphere.cpp
   src/equipment.cpp src/firearms.cpp src/anatomy.cpp src/simulation.cpp
   src/sim_test.cpp src/save_game.cpp src/art.cpp src/weapon_art.cpp
-  src/vr_menu.cpp src/wardrobe.cpp src/lodge.cpp src/field_map.cpp src/binoculars.cpp src/gloves.cpp src/sound.cpp src/effects.cpp habitat/habitat.cpp)
+  src/vr_menu.cpp src/wardrobe.cpp src/lodge.cpp src/field_map.cpp src/binoculars.cpp src/hunting_lure.cpp src/gloves.cpp src/sound.cpp src/effects.cpp habitat/habitat.cpp)
 target_include_directories(vhunt PRIVATE "${overlay}" "${CMAKE_CURRENT_SOURCE_DIR}")
 target_link_libraries(vhunt PRIVATE xrengine-openxr xrengine-gl xrengine-audio ${VHSDL_TARGET} nlohmann_json::nlohmann_json)
 target_compile_definitions(vhunt PRIVATE VH_ASSETS="${CMAKE_CURRENT_SOURCE_DIR}/assets")

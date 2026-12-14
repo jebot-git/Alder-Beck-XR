@@ -10,6 +10,22 @@ struct PlayerStats;
 inline constexpr int kSleeveColorCount = 16;
 inline constexpr int kGlassesCount = 6;
 inline constexpr int kHatsCount = 10;
+inline constexpr int kHunterRankCount = 6;
+inline constexpr int kMasterRankPoints = 3800;
+
+struct HunterRankDef {
+    const char* name;
+    int minPoints;
+};
+
+inline constexpr std::array<HunterRankDef, kHunterRankCount> kHunterRanks{{
+    {"NOVICE",   0},
+    {"TRACKER",  350},
+    {"STALKER",  900},
+    {"WOODSMAN", 1650},
+    {"MARKSMAN", 2600},
+    {"MASTER",   kMasterRankPoints}
+}};
 
 struct SleeveColor {
     const char* name;
@@ -61,7 +77,7 @@ inline constexpr std::array<AchievementDef, kAchievementCount> kAchievements{{
     {AchievementId::QuestHunter,   "Quest Hunter",   "Complete 1 hunting quest"},
     {AchievementId::LongShot,      "Long Shot",      "Harvest from 75m+"},
     {AchievementId::Woodsman,      "Woodsman",       "Inspect 5 wildlife tracks"},
-    {AchievementId::MasterEthics,  "Master Ethics",  "Master grade or 300+ score"},
+    {AchievementId::MasterEthics,  "Master Ethics",  "Reach Master rank (3800 pts)"},
     {AchievementId::GrandSlam,     "Grand Slam",     "Harvest all 4 species"}
 }};
 
@@ -101,17 +117,21 @@ struct WardrobeProfile {
     bool unlocked[kAchievementCount] = {};
 
     // Cumulative lifetime progress across outings (persisted in profile.json)
-    int lifetimeHarvests[4] = {0, 0, 0, 0};
+    // Indexed by species: 0=Stag, 1=Doe, 2=Boar, 3=Rabbit, 4=Red Fox, 5=Brown Bear
+    int lifetimeHarvests[6] = {0, 0, 0, 0, 0, 0};
     int lifetimeCleanKills = 0;
     int lifetimeQuestsCompleted = 0;
     int lifetimeTracksInspected = 0;
     int bestHuntScore = 0;
+    int careerScore = 0;
     float longestKillM = 0.f;
+    bool bearQuestCompleted = false;
 
     // Transient per-outing watermarks (not persisted; ensures evaluateAchievements is idempotent mid-outing)
-    int outingHarvestsSeen[4] = {0, 0, 0, 0};
+    int outingHarvestsSeen[6] = {0, 0, 0, 0, 0, 0};
     int outingCleanKillsSeen = 0;
     int outingTracksSeen = 0;
+    int outingScoreSeen = 0;
     bool outingQuestCounted = false;
 };
 
@@ -127,6 +147,13 @@ inline constexpr const AchievementDef* achievementDef(AchievementId id) {
 }
 
 bool isAchievementUnlocked(const WardrobeProfile& profile, AchievementId id);
+bool isMasterHunter(const WardrobeProfile& profile);
+int hunterRankIndex(int careerScore);
+const char* hunterRankName(int careerScore);
+int hunterRankMinPoints(int rankIndex);
+int pointsToNextRank(int careerScore);
+// Returns next rank title, or "" (empty string, never null) when already Master.
+const char* nextHunterRankName(int careerScore);
 bool isGlassesUnlocked(const WardrobeProfile& profile, int idx);
 bool isHatUnlocked(const WardrobeProfile& profile, int idx);
 int unlockedAchievementCount(const WardrobeProfile& profile);

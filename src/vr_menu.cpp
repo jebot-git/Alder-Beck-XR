@@ -1,5 +1,6 @@
 #include "vr_menu.hpp"
 #include "math.hpp"
+#include "wardrobe.hpp"
 #include <algorithm>
 #include <cctype>
 #include <cmath>
@@ -278,14 +279,16 @@ MenuAction VrMenuLogic::update(const XrPlayer& player, const XrControls& control
     if (!open_) return MenuAction::None;
 
     int totalHarvests = stats.harvestsBySpecies[0] + stats.harvestsBySpecies[1]
-                      + stats.harvestsBySpecies[2] + stats.harvestsBySpecies[3];
+                      + stats.harvestsBySpecies[2] + stats.harvestsBySpecies[3]
+                      + stats.harvestsBySpecies[4] + stats.harvestsBySpecies[5];
     if (stats.equippedWeapon != lastEquipped_ || stats.totalAmmoRemaining != lastAmmoRemaining_ ||
         stats.saveAvailable != lastSaveAvail_ || stats.smoothTurn != lastSmoothTurn_ ||
         stats.leftHanded != lastLeftHanded_ || stats.inLodge != lastInLodge_ ||
         stats.activeAmmoLabel != lastAmmoLabel_ || stats.weaponLabel != lastWeaponLabel_ ||
         stats.questStatus != lastQuestStatus_ || stats.shotsFired != lastShots_ ||
         stats.tracksInspected != lastTracks_ || totalHarvests != lastHarvests_ ||
-        stats.huntScore != lastHuntScore_ || stats.unrecoveredWounded != lastUnrecovered_) {
+        stats.huntScore != lastHuntScore_ || stats.careerScore != lastCareerScore_ ||
+        stats.unrecoveredWounded != lastUnrecovered_) {
         lastEquipped_ = stats.equippedWeapon;
         lastAmmoRemaining_ = stats.totalAmmoRemaining;
         lastSaveAvail_ = stats.saveAvailable;
@@ -299,6 +302,7 @@ MenuAction VrMenuLogic::update(const XrPlayer& player, const XrControls& control
         lastTracks_ = stats.tracksInspected;
         lastHarvests_ = totalHarvests;
         lastHuntScore_ = stats.huntScore;
+        lastCareerScore_ = stats.careerScore;
         lastUnrecovered_ = stats.unrecoveredWounded;
         dirty_ = true;
     }
@@ -429,8 +433,8 @@ bool VrMenuLogic::rasterizeIfDirty(const VrMenuStats& stats, std::vector<uint8_t
 
         const Color4 scoreGood{126, 232, 138, 255};
         const Color4 scoreWarn{245, 102, 82, 255};
-        fillRect(rgba, TexWidth, TexHeight, 22, 80, TexWidth - 22, 142, headerBg);
-        strokeRect(rgba, TexWidth, TexHeight, 22, 80, TexWidth - 22, 142, 2, border);
+        fillRect(rgba, TexWidth, TexHeight, 22, 76, TexWidth - 22, 150, headerBg);
+        strokeRect(rgba, TexWidth, TexHeight, 22, 76, TexWidth - 22, 150, 2, border);
 
         const std::string grade = stats.ethicalGrade.empty() ? "UNRATED" : stats.ethicalGrade;
         Color4 scoreCol = subCol;
@@ -439,28 +443,46 @@ bool VrMenuLogic::rasterizeIfDirty(const VrMenuStats& stats, std::vector<uint8_t
         else if (grade == "FAIR") scoreCol = accent;
 
         char line[96];
-        drawText(rgba, TexWidth, TexHeight, 32, 88, 2, "HUNT SCORE:", subCol, false);
+        {
+            const int pts = std::max(0, stats.careerScore);
+            const char* rName = hunterRankName(pts);
+            const int delta = pointsToNextRank(pts);
+            std::snprintf(line, sizeof(line), "RANK: %s (%d PTS)", rName ? rName : "NOVICE", pts);
+            drawText(rgba, TexWidth, TexHeight, 32, 82, 2, line, accent, false);
+            char nextBuf[32];
+            if (delta > 0) {
+                std::snprintf(nextBuf, sizeof(nextBuf), "NEXT:+%d", delta);
+            } else {
+                std::snprintf(nextBuf, sizeof(nextBuf), "MAX RANK");
+            }
+            std::string nextStr(nextBuf);
+            int nx = (TexWidth - 30) - static_cast<int>(nextStr.size()) * 12;
+            drawText(rgba, TexWidth, TexHeight, nx, 82, 2, nextStr,
+                     delta == 0 ? scoreGood : subCol, false);
+        }
+
+        drawText(rgba, TexWidth, TexHeight, 32, 106, 2, "HUNT SCORE:", subCol, false);
         if (stats.huntScore == 0) {
             std::snprintf(line, sizeof(line), "0  %s", grade.c_str());
         } else {
             std::snprintf(line, sizeof(line), "%+d  %s", stats.huntScore, grade.c_str());
         }
-        drawText(rgba, TexWidth, TexHeight, 186, 88, 2, line, scoreCol, false);
+        drawText(rgba, TexWidth, TexHeight, 186, 106, 2, line, scoreCol, false);
 
         std::snprintf(line, sizeof(line), "1-SHOT:%d  MULTI:%d", stats.cleanKills, stats.multiShotKills);
-        drawText(rgba, TexWidth, TexHeight, 32, 114, 2, line, textCol, false);
+        drawText(rgba, TexWidth, TexHeight, 32, 129, 2, line, textCol, false);
         std::snprintf(line, sizeof(line), "UNREC:%d", stats.unrecoveredWounded);
-        drawText(rgba, TexWidth, TexHeight, 336, 114, 2, line,
+        drawText(rgba, TexWidth, TexHeight, 336, 129, 2, line,
                  stats.unrecoveredWounded > 0 ? scoreWarn : textCol, false);
 
         float acc = stats.shotsFired > 0
             ? (100.f * static_cast<float>(stats.shotsHit) / static_cast<float>(stats.shotsFired))
             : 0.f;
-        int y = 154;
+        int y = 158;
         auto row = [&](const char* k, const std::string& v, Color4 vc = Color4{240, 244, 236, 250}) {
             drawText(rgba, TexWidth, TexHeight, 28, y, 2, k, subCol, false);
             drawText(rgba, TexWidth, TexHeight, 320, y, 2, v, vc, false);
-            y += 24;
+            y += 22;
         };
 
         std::snprintf(line, sizeof(line), "%d / %d (%.0f%%)", stats.shotsHit, stats.shotsFired, acc);
@@ -470,35 +492,43 @@ bool VrMenuLogic::rasterizeIfDirty(const VrMenuStats& stats, std::vector<uint8_t
         std::snprintf(line, sizeof(line), "%.1f M", stats.longestKillM);
         row("LONGEST KILL:", line);
 
-        y += 6;
+        y += 4;
         drawText(rgba, TexWidth, TexHeight, 28, y, 2, "HARVESTS", accent, false);
-        y += 22;
+        y += 20;
         std::snprintf(line, sizeof(line), "STAG:%d  DOE:%d", stats.harvestsBySpecies[0], stats.harvestsBySpecies[1]);
         drawText(rgba, TexWidth, TexHeight, 36, y, 2, line, textCol, false);
-        y += 22;
+        y += 20;
         std::snprintf(line, sizeof(line), "BOAR:%d  RABBIT:%d", stats.harvestsBySpecies[2], stats.harvestsBySpecies[3]);
         drawText(rgba, TexWidth, TexHeight, 36, y, 2, line, textCol, false);
+        y += 20;
+        if (stats.harvestsBySpecies[5] > 0) {
+            std::snprintf(line, sizeof(line), "FOX:%d  BEAR:%d",
+                          stats.harvestsBySpecies[4], stats.harvestsBySpecies[5]);
+        } else {
+            std::snprintf(line, sizeof(line), "FOX:%d", stats.harvestsBySpecies[4]);
+        }
+        drawText(rgba, TexWidth, TexHeight, 36, y, 2, line, textCol, false);
 
-        y += 26;
+        y += 24;
         drawText(rgba, TexWidth, TexHeight, 28, y, 2, "ORGAN HITS", accent, false);
-        y += 22;
+        y += 20;
         std::snprintf(line, sizeof(line), "CNS:%d  HEART:%d  LUNG:%d",
                       stats.organBrain + stats.organSpine, stats.organHeart, stats.organLungs);
         drawText(rgba, TexWidth, TexHeight, 36, y, 2, line, textCol, false);
-        y += 22;
+        y += 20;
         std::snprintf(line, sizeof(line), "LIVER:%d GUT:%d BONE:%d",
                       stats.organLiver, stats.organGut, stats.organBone);
         drawText(rgba, TexWidth, TexHeight, 36, y, 2, line, textCol, false);
 
-        y += 26;
+        y += 24;
         std::snprintf(line, sizeof(line), "%.0f M", stats.distanceWalkedM);
         row("DISTANCE WALKED:", line);
         row("TRACKS INSPECTED:", std::to_string(stats.tracksInspected));
         row("TIME IN RESERVE:", formatTime(stats.timePlayedSec));
 
-        y += 6;
+        y += 4;
         drawText(rgba, TexWidth, TexHeight, 28, y, 2, "LAST TRACK:", accent, false);
-        y += 22;
+        y += 20;
         std::string clue = stats.lastTrackClue.empty() ? "NONE INSPECTED" : stats.lastTrackClue;
         if (clue.size() > 36) clue.resize(36);
         drawText(rgba, TexWidth, TexHeight, 28, y, 2, clue, textCol, false);
@@ -615,12 +645,13 @@ bool testVrMenu() {
     stats.shotsHit = 7;
     stats.vitalHits = 5;
     stats.huntScore = 235;
+    stats.careerScore = 1120;
     stats.cleanKills = 3;
     stats.ethicalKills = 3;
     stats.multiShotKills = 1;
     stats.unrecoveredWounded = 0;
     stats.ethicalGrade = "MASTER";
-    stats.harvestsBySpecies = {2, 1, 1, 3};
+    stats.harvestsBySpecies = {2, 1, 1, 3, 1, 0};
     stats.saveAvailable = true;
     stats.equippedWeapon = 0;
     stats.weaponLabel = "LEVER .30-30";
@@ -689,6 +720,18 @@ bool testVrMenu() {
     aimAtUv(0.50f, 0.50f, false);
     std::vector<uint8_t> penaltyPixels;
     if (!menu.rasterizeIfDirty(stats, penaltyPixels) || penaltyPixels == statsPixels) return false;
+
+    // Harvesting a Bear reveals BEAR count on the stats page and triggers re-rasterization.
+    stats.harvestsBySpecies[5] = 1;
+    aimAtUv(0.50f, 0.50f, false);
+    std::vector<uint8_t> bearPixels;
+    if (!menu.rasterizeIfDirty(stats, bearPixels) || bearPixels == penaltyPixels) return false;
+
+    // Advancing careerScore to Master rank re-rasterizes the stats page header card.
+    stats.careerScore = kMasterRankPoints;
+    aimAtUv(0.50f, 0.50f, false);
+    std::vector<uint8_t> masterPixels;
+    if (!menu.rasterizeIfDirty(stats, masterPixels) || masterPixels == bearPixels) return false;
 
     // Navigate back to Main (u=0.50, v=0.90)
     if (aimAtUv(0.50f, 0.90f, true) != MenuAction::None || menu.page() != VrMenuLogic::Page::Main)

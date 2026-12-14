@@ -22,7 +22,8 @@ constexpr int mechCount=static_cast<int>(MechSound::Count);
 enum Clip {
     Birds,Water,Wind,Rain,Insects,
     Call,Stag=Call+6,Boar=Stag+2,Rustle=Boar+2,Report=Rustle+2,Thunder=Report+4,
-    WavCount,
+    LureDeer=Thunder+1,LureBoar=LureDeer+2,
+    WavCount=LureBoar+2,
     MechBase=WavCount,
     ShotBoom=MechBase+mechCount,
     ShotCrack,
@@ -32,6 +33,10 @@ enum Clip {
     DoeSnort,
     RabbitThump,
     RabbitSqueak,
+    FoxBark,
+    FoxYip,
+    BearWoof,
+    BearGrowl,
     WaterStep1,
     WaterStep2,
     BushCrash1,
@@ -43,7 +48,8 @@ constexpr std::array<const char*,WavCount> filenames{
     "birds","stream","wind","rain","insects",
     "call1","call2","call3","call4","call5","call6",
     "stag1","stag2","boar1","boar2","rustle1","rustle2",
-    "report1","report2","report3","report4","thunder"
+    "report1","report2","report3","report4","thunder",
+    "lure_deer1","lure_deer2","lure_boar1","lure_boar2"
 };
 
 struct Biquad {
@@ -491,6 +497,108 @@ std::vector<float> buildRabbitSqueak(const Bank& bank) {
     return b;
 }
 
+std::vector<float> buildFoxBark(const Bank& bank) {
+    // Sharp, raspy European Red Fox alarm bark sculpted from real stag1/boar2 vocal recordings
+    // (zero synthetic sine waves): crisp double-syllable vulpine bark with upper-mid vocal rasp.
+    const auto& stag=bank[Stag+0];
+    const auto& boar=bank[Boar+1];
+    std::vector<float> b(size_t(.38f*rate),0.f);
+    auto hp=Biquad::highpass(460.f,.85f);
+    auto bpMain=Biquad::bandpass(1180.f,1.45f);
+    auto bpRasp=Biquad::bandpass(2250.f,1.8f);
+    float stagStart=float(stag.size())*.22f;
+    float boarStart=float(boar.size())*.16f;
+    float invRate=1.f/float(rate);
+    for(size_t i=0;i<b.size();++i) {
+        float t=i*invRate;
+        // Two brisk vulpine bark pulses (0.00..0.15s and 0.19..0.37s)
+        float p1=(t<.155f)?std::min(1.f,t/.012f)*std::min(1.f,std::max(0.f,(.155f-t)/.065f)):0.f;
+        float p2=(t>.185f&&t<.375f)?std::min(1.f,(t-.185f)/.014f)*std::min(1.f,std::max(0.f,(.375f-t)/.085f))*.82f:0.f;
+        float env=p1+p2;
+        float s=sampleLinear(stag,stagStart+float(i)*2.15f)*.62f
+               +sampleLinear(boar,boarStart+float(i)*2.35f)*.48f;
+        float f=hp.process(s);
+        b[i]=env*(bpMain.process(f)*.85f+bpRasp.process(f)*.55f);
+    }
+    normalizePeak(b,.84f);
+    return b;
+}
+
+std::vector<float> buildFoxYip(const Bank& bank) {
+    // Subtle, short territorial fox contact yip carved from real stag2 recording pitch-raised
+    const auto& src=bank[Stag+1];
+    std::vector<float> b(size_t(.24f*rate),0.f);
+    auto hp=Biquad::highpass(620.f,.80f);
+    auto bp=Biquad::bandpass(1520.f,1.7f);
+    float startIdx=float(src.size())*.30f;
+    float invRate=1.f/float(rate);
+    for(size_t i=0;i<b.size();++i) {
+        float t=i*invRate;
+        float env=std::min(1.f,t/.018f)*std::min(1.f,std::max(0.f,(.24f-t)/.09f));
+        float s=hp.process(sampleLinear(src,startIdx+float(i)*2.45f));
+        b[i]=env*(.35f*s+.85f*bp.process(s));
+    }
+    normalizePeak(b,.74f);
+    return b;
+}
+
+std::vector<float> buildBearWoof(const Bank& bank,std::mt19937& rng) {
+    // Low, heavy chesty brown-bear warning woof/huff sculpted from real boar1 & rustle1 recordings
+    // (deep chest resonance + forceful breath huff; zero synthetic sine oscillators).
+    const auto& boar=bank[Boar+0];
+    const auto& air=bank[Rustle+0];
+    std::vector<float> b(size_t(.52f*rate),0.f);
+    auto lpChest=Biquad::lowpass(290.f,.95f);
+    auto bpThroat=Biquad::bandpass(210.f,1.25f);
+    auto bpHuff=Biquad::bandpass(540.f,1.1f);
+    float boarStart=float(boar.size())*.14f;
+    float invRate=1.f/float(rate);
+    for(size_t i=0;i<b.size();++i) {
+        float t=i*invRate;
+        float att=std::min(1.f,t/.026f);
+        float rel=t>.16f?std::exp(-(t-.16f)*7.2f):1.f;
+        float env=att*rel;
+        float raw=sampleLinear(boar,boarStart+float(i)*.56f);
+        float chest=lpChest.process(raw)*1.15f+bpThroat.process(raw)*.75f;
+        float huffSrc=sampleLinear(air,float(i)*.72f)*.70f+noiseSample(rng)*.30f;
+        float huff=bpHuff.process(huffSrc)*std::min(1.f,t/.018f)*std::exp(-t*10.f);
+        b[i]=env*chest+huff*.42f;
+    }
+    normalizePeak(b,.88f);
+    return b;
+}
+
+std::vector<float> buildBearGrowl(const Bank& bank,std::mt19937& rng) {
+    // Deep guttural brown-bear threat growl / charge roar sculpted from pitch-dropped stag1 & boar2
+    // recordings with heavy chest sub-body and gravelly throat rasp.
+    const auto& stag=bank[Stag+0];
+    const auto& boar=bank[Boar+1];
+    const auto& air=bank[Rustle+1];
+    std::vector<float> b(size_t(.92f*rate),0.f);
+    auto lpSub=Biquad::lowpass(240.f,1.05f);
+    auto bpCore=Biquad::bandpass(320.f,1.15f);
+    auto bpRasp=Biquad::bandpass(740.f,1.35f);
+    float stagStart=float(stag.size())*.14f;
+    float boarStart=float(boar.size())*.10f;
+    float invRate=1.f/float(rate);
+    for(size_t i=0;i<b.size();++i) {
+        float t=i*invRate;
+        float att=std::min(1.f,t/.045f);
+        float rel=t>.62f?std::max(0.f,1.f-(t-.62f)/.30f):1.f;
+        // Organic throat surge (aggressive guttural swell)
+        float surge=.80f+.20f*std::sin(2.f*iron::pi*4.5f*t);
+        float env=att*rel*surge;
+        float low=sampleLinear(stag,stagStart+float(i)*.47f)*.72f
+                 +sampleLinear(boar,boarStart+float(i)*.54f)*.68f;
+        float breath=sampleLinear(air,float(i)*.68f)*.65f+noiseSample(rng)*.35f;
+        float body=lpSub.process(low)*1.20f+bpCore.process(low)*.85f;
+        float rasp=bpRasp.process(low*.65f+breath*.35f)*.60f;
+        b[i]=env*(body+rasp);
+    }
+    normalizePeak(b,.92f);
+    return b;
+}
+
 std::vector<float> buildWaterStep(const Bank& bank,float offsetFrac,std::mt19937& rng) {
     // Natural wading splash built from real recorded stream.wav + rustle splash texture
     const auto& water=bank[Water];
@@ -571,6 +679,10 @@ Bank readBank() {
     bank[DoeSnort]=buildDoeSnort(bank,synthRng);
     bank[RabbitThump]=buildRabbitThump(bank,synthRng);
     bank[RabbitSqueak]=buildRabbitSqueak(bank);
+    bank[FoxBark]=buildFoxBark(bank);
+    bank[FoxYip]=buildFoxYip(bank);
+    bank[BearWoof]=buildBearWoof(bank,synthRng);
+    bank[BearGrowl]=buildBearGrowl(bank,synthRng);
     bank[WaterStep1]=buildWaterStep(bank,.14f,synthRng);
     bank[WaterStep2]=buildWaterStep(bank,.57f,synthRng);
     bank[BushCrash1]=buildBushCrash(bank,.11f,synthRng);
@@ -725,6 +837,14 @@ struct Mixer {
             if(alarm) start(RabbitThump,1,worldPos+Vec3{0,.1f,0},.38f*g,18.f,-1,false,random(events,.90f,1.12f));
             else      start(RabbitSqueak,1,worldPos+Vec3{0,.2f,0},.22f*g,12.f,-1,false,random(events,.94f,1.08f));
             break;
+        case 4: // Red Fox: sharp raspy alarm bark or subtle territorial contact yip
+            if(alarm) start(FoxBark,1,worldPos+Vec3{0,.40f,0},.42f*g,36.f,-1,false,random(events,.93f,1.08f));
+            else      start(FoxYip,1,worldPos+Vec3{0,.40f,0},.28f*g,26.f,-1,false,random(events,.94f,1.06f));
+            break;
+        case 5: // Brown Bear: deep guttural threat growl/charge roar or low chesty warning woof
+            if(alarm) start(BearGrowl,1,worldPos+Vec3{0,.95f,0},.64f*g,75.f,-1,false,random(events,.94f,1.05f));
+            else      start(BearWoof,1,worldPos+Vec3{0,.95f,0},.52f*g,48.f,-1,false,random(events,.93f,1.06f));
+            break;
         default:
             break;
         }
@@ -733,6 +853,13 @@ struct Mixer {
         float clamped=std::clamp(intensity,.1f,1.5f);
         float pitch=random(events,.88f,1.12f)*(0.94f+0.10f*std::min(clamped,1.f));
         start(WaterStep1,2,worldPos,clamped*.38f,11.f,-1,false,pitch);
+    }
+    void playLureCall(int lureType,bool cupped) {
+        int base=(std::clamp(lureType,0,1)==0)?LureDeer:LureBoar;
+        // Alternate naturally between the 2 real-sample WAV variations; cupping adds warm body & projection.
+        float gain=cupped?.62f:.52f;
+        float pitch=cupped?.94f:1.01f;
+        start(base,2,listener.eye,gain,1.f,-1,true,pitch);
     }
     void wildlife(std::span<const Animal> animals,float dt) {
         while(clocks.size()<animals.size())
@@ -749,7 +876,11 @@ struct Mixer {
             if(moving&&time.rustle<=0) {
                 float gap=fleeing?.49f:a.state==Walk?1.35f:3.3f;
                 time.rustle=gap*random(events,.72f,1.6f);
-                if(distance<29) start(Rustle,2,a.p,(a.species==3?.10f:.27f)*(fleeing?1.4f:1),8,i);
+                if(distance<29) {
+                    float spRustle=(a.species==3)?.10f:(a.species==4)?.14f:(a.species==5)?.38f:.27f;
+                    float reach=(a.species==5)?14.f:8.f;
+                    start(Rustle,2,a.p,spRustle*(fleeing?1.4f:1.f),reach,i);
+                }
             }
             time.call-=dt;
             if(time.call>0||disturbance>0||fleeing) continue;
@@ -758,6 +889,10 @@ struct Mixer {
                 start(Stag,2,a.p+Vec3{0,1.2f,0},.47f,27,i);
             if(a.species==2&&(a.state==Feed||a.state==Alert||a.state==Idle))
                 start(Boar,2,a.p+Vec3{0,.45f,0},.35f,14,i);
+            if(a.species==4&&(a.state==Idle||a.state==Alert))
+                start(FoxYip,1,a.p+Vec3{0,.40f,0},.24f,24,i);
+            if(a.species==5&&(a.state==Idle||a.state==Alert||a.state==Walk))
+                start(BearWoof,1,a.p+Vec3{0,.95f,0},.36f,42,i);
         }
     }
     void update(Vec3 eye,float heading,Vec3 water,const Weather& w,std::span<const Animal> animals,
@@ -900,6 +1035,12 @@ void Sound::playWaterStep(Vec3 worldPos,float intensity) {
     if(!impl->device)return;
     SDL_LockAudioDevice(impl->device);
     impl->mixer.playWaterStep(worldPos,intensity);
+    SDL_UnlockAudioDevice(impl->device);
+}
+void Sound::playLureCall(int lureType,bool cupped) {
+    if(!impl->device)return;
+    SDL_LockAudioDevice(impl->device);
+    impl->mixer.playLureCall(lureType,cupped);
     SDL_UnlockAudioDevice(impl->device);
 }
 void Sound::handleFirearmEvent(const FirearmEvent& ev) {
@@ -1083,8 +1224,8 @@ int testSound() {
         check(bushMixE>.005f);
     }
 
-    // Verify spatial animal calls (all 4 species, calm + alarm) and water wading steps.
-    for(int sp=0;sp<4;++sp){
+    // Verify spatial animal calls (all 6 species, calm + alarm) and water wading steps.
+    for(int sp=0;sp<6;++sp){
         for(bool alarm:{false,true}){
             for(auto& v:m.voices) v.clip=-1;
             m.update({},0,{9,0,0},w,{},false,.01f);
@@ -1186,6 +1327,32 @@ int testSound() {
               m.beds[Rain].target.l==0.f&&m.beds[Insects].target.l==0.f);
         check(m.beds[Wind].target.l>0.f&&m.beds[Wind].target.l<.015f);
         for(const auto& v:m.voices) check(v.clip<0);
+    }
+    // Verify real-sample hunting lure WAVs (lure_deer1..2, lure_boar1..2) load cleanly,
+    // have immediate non-silent onset, and play cleanly for both uncupped & cupped calls.
+    for(int c : {int(LureDeer), int(LureDeer+1), int(LureBoar), int(LureBoar+1)}) {
+        check(m.bank[c].size()>=size_t(.8f*rate));
+        float pk=0.f;
+        double earlySq=0.0;
+        size_t earlyN=std::min(m.bank[c].size(),size_t(.15f*rate));
+        for(size_t i=0;i<m.bank[c].size();++i) {
+            float s=m.bank[c][i];
+            check(std::isfinite(s));
+            pk=std::max(pk,std::abs(s));
+            if(i<earlyN) earlySq+=double(s)*double(s);
+        }
+        check(pk>.70f && pk<=.90f && std::sqrt(earlySq/double(earlyN))>.04f);
+    }
+    for(int lureType : {0, 1}) {
+        for(bool cupped : {false, true}) {
+            for(auto& v:m.voices) v.clip=-1;
+            m.playLureCall(lureType,cupped);
+            std::array<float,2048> lb{};
+            m.mix(lb);
+            float pk=0.f;
+            for(float s:lb) pk=std::max(pk,std::abs(s));
+            check(pk>.01f && pk<=1.f);
+        }
     }
     return 0;
 }

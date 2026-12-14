@@ -207,6 +207,7 @@ struct FirearmInput {
     iron::Vec3 customMuzzleLocal{};
     bool inWater = false;                   // wading in water: cannot fire weapon
     bool offhandOccupiedExternally = false; // holding over-shoulder map/compass, binos, or wind check
+    bool dominantOccupiedExternally = false;// dominant hand occupied by external tool (e.g. hunting lure)
     iron::Vec3 weaponSlingPos{};            // world position of dominant over-shoulder weapon sling
     bool focused = true;                    // XR session focused (gates stash release timer)
 };

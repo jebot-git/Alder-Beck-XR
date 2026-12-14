@@ -26,6 +26,7 @@ struct LodgeDeployRequest {
     WeaponLoadoutConfig loadout{};
     int blindIndex = 0; // 0..2 indexing LandmarkKind::HuntingBlind in vhunt::landmarks()
     QuestOffer quest{}; // selected harvest quest or freeRoam = true
+    int lureType = 0;   // 0 = Deer Lure, 1 = Boar Lure
 };
 
 // Pure CPU logic, ray-station hit-testing, and RGBA8 canvas rasterizers for the 3D
@@ -68,11 +69,13 @@ public:
     LodgeLogic();
 
     void setQuestOffers(const std::vector<QuestOffer>& offers);
+    void setFreeRoamOffer(const QuestOffer& offer);
     void setLastSummary(const HuntSummary& summary);
     void setProfile(const WardrobeProfile& profile);
 
     // Direct programmatic selectors (also exercised by testLodge)
     void selectWeapon(WeaponKind kind);
+    void selectLure(int lureType); // 0 = Deer, 1 = Boar
     void adjustAmmoSlot(int slot, int delta);
     void setEvenAmmo();
     void setDefaultAmmo();
@@ -87,12 +90,14 @@ public:
     LodgeAction update(const XrPlayer& player, const XrControls& controls, float dt);
 
     const WeaponLoadoutConfig& loadout() const { return loadout_; }
+    int selectedLure() const { return lureType_; }
     const WardrobeProfile& profile() const { return profile_; }
     int browsedGlasses() const { return browseGlasses_; }
     int browsedHat() const { return browseHat_; }
     int selectedBlind() const { return blindIndex_; }
     int selectedQuestIndex() const { return selectedQuest_; }
     const std::vector<QuestOffer>& questOffers() const { return offers_; }
+    const QuestOffer& freeRoamOffer() const { return freeRoamOffer_; }
     const std::vector<BlindPin>& blindPins() const { return blinds_; }
     const HuntSummary& lastSummary() const { return lastSummary_; }
     LodgeDeployRequest deployRequest() const;
@@ -124,12 +129,14 @@ private:
     };
 
     WeaponLoadoutConfig loadout_{};
+    int lureType_ = 0; // 0 = Deer, 1 = Boar
     WardrobeProfile profile_{};
     int browseGlasses_ = 0;
     int browseHat_ = 0;
     int blindIndex_ = 0;
     int selectedQuest_ = 0; // 0..2 = quest, 3 = Free Roam
     std::vector<QuestOffer> offers_;
+    QuestOffer freeRoamOffer_{};
     std::vector<BlindPin> blinds_;
     HuntSummary lastSummary_{};
 
@@ -165,8 +172,11 @@ public:
     Lodge& operator=(const Lodge&) = delete;
 
     void setQuestOffers(const std::vector<QuestOffer>& offers) { logic_.setQuestOffers(offers); }
+    void setFreeRoamOffer(const QuestOffer& offer) { logic_.setFreeRoamOffer(offer); }
     void setLastSummary(const HuntSummary& summary) { logic_.setLastSummary(summary); }
     void setProfile(const WardrobeProfile& profile) { logic_.setProfile(profile); }
+    void selectLure(int lureType) { logic_.selectLure(lureType); }
+    int selectedLure() const { return logic_.selectedLure(); }
     const WardrobeProfile& profile() const { return logic_.profile(); }
     bool consumeWardrobeChanged() { return logic_.consumeWardrobeChanged(); }
 
@@ -177,8 +187,8 @@ public:
     bool consumeHaptic() { return logic_.consumeHaptic(); }
 
     // Render live planar reflection into the 512x512 mirror FBO (cabin interior, equipped MD3 glasses
-    // & hat at tracked head pose, and live VR arms/sleeves via drawPlayerHands; no visible head or body).
-    // Call once per frame before the stereo eye loop in Lodge mode.
+    // & hat at tracked head pose, and live VR arms/sleeves + full hunting jacket via drawPlayerHands;
+    // no visible head or legs). Call once per frame before the stereo eye loop in Lodge mode.
     void renderMirror(const XrPlayer& player, const WardrobeProfile& profile,
                       const std::vector<std::unique_ptr<ActorArt>>& gearArts,
                       const std::function<void(const iron::MeshFrame&)>& drawPlayerHands = {});
@@ -201,6 +211,9 @@ private:
     iron::MeshRenderer::GpuMesh emberMesh_{};
     iron::MeshRenderer::GpuMesh flameMesh_{};
     iron::MeshRenderer::GpuMesh rackHighlightMesh_{};
+    iron::MeshRenderer::GpuMesh lureHighlightMesh_{};
+    iron::MeshRenderer::GpuMesh deerLureMesh_{};
+    iron::MeshRenderer::GpuMesh boarLureMesh_{};
     mutable iron::MeshRenderer::GpuMesh ammoPileMesh_{};
     iron::MeshRenderer::GpuMesh loadoutQuad_{};
     iron::MeshRenderer::GpuMesh mapQuad_{};

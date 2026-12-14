@@ -69,7 +69,7 @@ inline constexpr std::array<BallisticSpec, static_cast<std::size_t>(AmmoType::Co
      ".30-30 170GR SP",  "46CM PEN | 678M/S | HEAVY",  "STAG / DOE / BOAR",
      678.f, 0.00050f, 11.0f,  1, 0.00055f, 46.f, 190.f, 1.12f, 0.062f, false},
     {AmmoType::Rifle3030Sub,       WeaponKind::LeverRifle,  ".30-30 115gr Sub",
-     ".30-30 115GR SUB", "16CM PEN | 315M/S | QUIET",  "RABBIT / DOE",
+     ".30-30 115GR SUB", "16CM PEN | 315M/S | QUIET",  "RABBIT / FOX / DOE",
      315.f, 0.00072f,  9.7f,  1, 0.00065f, 16.f,  55.f, 0.42f, 0.036f, false},
     {AmmoType::Rifle303SP180,      WeaponKind::BoltRifle,   ".303 180gr SP",
      ".303 180GR SP",    "52CM PEN | 745M/S | EXPAND", "STAG / DOE / BOAR",
@@ -78,10 +78,10 @@ inline constexpr std::array<BallisticSpec, static_cast<std::size_t>(AmmoType::Co
      ".303 150GR SPZ",   "44CM PEN | 825M/S | LONG",   "STAG / DOE / BOAR",
      825.f, 0.00028f,  9.7f,  1, 0.00030f, 44.f, 235.f, 1.16f, 0.056f, false},
     {AmmoType::Rifle303FMJ174,     WeaponKind::BoltRifle,   ".303 174gr FMJ",
-     ".303 174GR FMJ",   "64CM PEN | 745M/S | FMJ",    "BOAR / RABBIT",
+     ".303 174GR FMJ",   "64CM PEN | 745M/S | FMJ",    "BOAR / FOX / RABBIT",
      745.f, 0.00033f, 11.3f,  1, 0.00032f, 64.f, 220.f, 1.20f, 0.032f, false},
     {AmmoType::ShotgunBuck00,      WeaponKind::PumpShotgun, "12ga 00 Buck",
-     "12GA 00 BUCK",     "26CM PEN | 400M/S | 9 PEL",  "DOE / BOAR",
+     "12GA 00 BUCK",     "26CM PEN | 400M/S | 9 PEL",  "DOE / BOAR / FOX",
      400.f, 0.00680f,  3.5f,  9, 0.02200f, 26.f, 210.f, 1.45f, 0.032f, true},
     {AmmoType::ShotgunBird4,       WeaponKind::PumpShotgun, "12ga #4 Bird",
      "12GA #4 BIRD",     "9CM PEN | 385M/S | 18 PEL",  "RABBIT",
@@ -153,27 +153,29 @@ inline constexpr const char* ammoTargetGameLabel(AmmoType type) {
 }
 
 // Single source of truth for ethical hunting caliber/load matching:
-// species: 0 = Stag, 1 = Doe, 2 = Boar, 3 = Rabbit.
+// species: 0 = Stag, 1 = Doe, 2 = Boar, 3 = Rabbit, 4 = Fox, 5 = Bear.
+// Note: Bear ethical loads (deep-penetration heavy rounds) are intentionally NOT listed in
+// targetGameLabel tooltips to preserve reserve mystery.
 inline constexpr bool isEthicalAmmoForSpecies(AmmoType ammo, int species) {
     switch (ammo) {
         case AmmoType::Rifle3030FN150:
-            return species == 1 || species == 2;                 // Doe / Boar
+            return species == 1 || species == 2;                                // Doe / Boar
         case AmmoType::Rifle3030SP170:
-            return species == 0 || species == 1 || species == 2; // Stag / Doe / Boar
+            return species == 0 || species == 1 || species == 2 || species == 5;// Stag / Doe / Boar / Bear
         case AmmoType::Rifle3030Sub:
-            return species == 1 || species == 3;                 // Rabbit / close Doe
+            return species == 1 || species == 3 || species == 4;                // Rabbit / Fox / close Doe
         case AmmoType::Rifle303SP180:
-            return species == 0 || species == 1 || species == 2; // Stag / Doe / Boar
+            return species == 0 || species == 1 || species == 2 || species == 5;// Stag / Doe / Boar / Bear
         case AmmoType::Rifle303Spitzer150:
-            return species == 0 || species == 1 || species == 2; // Long-range Doe / Stag / Boar
+            return species == 0 || species == 1 || species == 2;                // Long-range Stag / Doe / Boar
         case AmmoType::Rifle303FMJ174:
-            return species == 2 || species == 3;                 // Boar shield / clean Rabbit pelt
+            return species == 2 || species == 3 || species == 4 || species == 5;// Boar / Fox / Rabbit / Bear
         case AmmoType::ShotgunBuck00:
-            return species == 1 || species == 2;                 // Doe / Boar (<40m)
+            return species == 1 || species == 2 || species == 4;                // Doe / Boar / Fox (<40m)
         case AmmoType::ShotgunBird4:
-            return species == 3;                                 // Rabbit small game
+            return species == 3;                                                // Rabbit small game
         case AmmoType::ShotgunSlug:
-            return species == 0 || species == 1 || species == 2; // Stag / Boar / Doe (<85m)
+            return species == 0 || species == 1 || species == 2 || species == 5;// Stag / Doe / Boar / Bear (<85m)
         default:
             return false;
     }

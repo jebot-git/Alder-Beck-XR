@@ -46,6 +46,7 @@ public:
     void playBrushRustle(iron::Vec3 worldPos,float intensity,bool twigSnap=false,bool inBush=false);
     void playAnimalCall(int species,iron::Vec3 worldPos,bool alarm,float gain=1.f);
     void playWaterStep(iron::Vec3 worldPos,float intensity);
+    void playLureCall(int lureType,bool cupped=false);
     void handleFirearmEvent(const FirearmEvent& ev);
 };
 int testSound();

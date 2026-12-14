@@ -1,7 +1,9 @@
 #include "equipment.hpp"
 #include "simulation.hpp"
 #include <algorithm>
+#include <cctype>
 #include <stdexcept>
+#include <string>
 #include <string_view>
 
 namespace reserve {
@@ -38,12 +40,21 @@ void checkEquipment() {
         check(!targetSv.empty());
         check(penPos != std::string_view::npos && velPos != std::string_view::npos &&
               velPos > penPos && velPos + 6 < detailSv.size());
-        // Verify targetGameLabel strictly reflects isEthicalAmmoForSpecies across all 4 species
-        constexpr const char* kSpTags[4] = {"STAG", "DOE", "BOAR", "RABBIT"};
-        for (int sp = 0; sp < 4; ++sp) {
+        // Verify targetGameLabel strictly reflects isEthicalAmmoForSpecies across public species 0..4
+        constexpr const char* kSpTags[5] = {"STAG", "DOE", "BOAR", "RABBIT", "FOX"};
+        for (int sp = 0; sp < 5; ++sp) {
             bool listed = targetSv.find(kSpTags[sp]) != std::string_view::npos;
             check(listed == isEthicalAmmoForSpecies(ammo, sp));
         }
+        // Strict tooltip secrecy: "bear" must NEVER appear in any ammo label or tooltip string
+        auto containsBearCI = [](std::string_view sv) {
+            std::string lo;
+            lo.reserve(sv.size());
+            for (unsigned char ch : sv) lo.push_back(static_cast<char>(std::tolower(ch)));
+            return lo.find("bear") != std::string::npos;
+        };
+        check(!containsBearCI(spec.name) && !containsBearCI(shortSv) &&
+              !containsBearCI(detailSv) && !containsBearCI(targetSv));
         int slot = beltSlotForAmmo(ammo);
         check(slot >= 0 && slot <= 2 && ammoForBeltSlot(spec.weapon, slot) == ammo);
         check(ammoCompatibleWithGear(static_cast<int>(spec.weapon), ammo));
@@ -58,8 +69,8 @@ void checkEquipment() {
         auto def = defaultLoadoutConfig(kind);
         check(def.weapon == kind && loadoutTotalRounds(def) == maxLoadoutRounds(kind));
         check(def.counts[0] > 0 && def.counts[1] > 0 && def.counts[2] > 0);
-        // Every weapon must be able to ethically hunt all 4 species across its 3 ammo loads
-        for (int sp = 0; sp < 4; ++sp) {
+        // Every weapon must be able to ethically hunt all 6 species (including Fox & Bear) across its 3 loads
+        for (int sp = 0; sp < 6; ++sp) {
             bool anyEthical = false;
             for (int s = 0; s < 3; ++s) {
                 if (isEthicalAmmoForSpecies(ammoForBeltSlot(kind, s), sp)) anyEthical = true;
@@ -68,20 +79,34 @@ void checkEquipment() {
         }
     }
 
-    // Spot-check key ethical species mappings
+    // Spot-check key ethical species mappings (including Fox = 4 and Bear = 5)
     check(isEthicalAmmoForSpecies(AmmoType::ShotgunBird4, 3) &&
           !isEthicalAmmoForSpecies(AmmoType::ShotgunBird4, 0) &&
-          !isEthicalAmmoForSpecies(AmmoType::ShotgunBird4, 2));
+          !isEthicalAmmoForSpecies(AmmoType::ShotgunBird4, 2) &&
+          !isEthicalAmmoForSpecies(AmmoType::ShotgunBird4, 4) &&
+          !isEthicalAmmoForSpecies(AmmoType::ShotgunBird4, 5));
+    check(isEthicalAmmoForSpecies(AmmoType::ShotgunBuck00, 4) &&
+          !isEthicalAmmoForSpecies(AmmoType::ShotgunBuck00, 5));
     check(isEthicalAmmoForSpecies(AmmoType::ShotgunSlug, 0) &&
           isEthicalAmmoForSpecies(AmmoType::ShotgunSlug, 2) &&
-          !isEthicalAmmoForSpecies(AmmoType::ShotgunSlug, 3));
+          isEthicalAmmoForSpecies(AmmoType::ShotgunSlug, 5) &&
+          !isEthicalAmmoForSpecies(AmmoType::ShotgunSlug, 3) &&
+          !isEthicalAmmoForSpecies(AmmoType::ShotgunSlug, 4));
     check(isEthicalAmmoForSpecies(AmmoType::Rifle3030Sub, 3) &&
-          !isEthicalAmmoForSpecies(AmmoType::Rifle3030Sub, 0));
+          isEthicalAmmoForSpecies(AmmoType::Rifle3030Sub, 4) &&
+          !isEthicalAmmoForSpecies(AmmoType::Rifle3030Sub, 0) &&
+          !isEthicalAmmoForSpecies(AmmoType::Rifle3030Sub, 5));
+    check(!isEthicalAmmoForSpecies(AmmoType::Rifle3030FN150, 5) &&
+          !isEthicalAmmoForSpecies(AmmoType::Rifle303Spitzer150, 5));
     check(isEthicalAmmoForSpecies(AmmoType::Rifle3030SP170, 0) &&
-          isEthicalAmmoForSpecies(AmmoType::Rifle3030SP170, 2));
+          isEthicalAmmoForSpecies(AmmoType::Rifle3030SP170, 2) &&
+          isEthicalAmmoForSpecies(AmmoType::Rifle3030SP170, 5));
     check(isEthicalAmmoForSpecies(AmmoType::Rifle303SP180, 0) &&
+          isEthicalAmmoForSpecies(AmmoType::Rifle303SP180, 5) &&
           isEthicalAmmoForSpecies(AmmoType::Rifle303FMJ174, 2) &&
-          isEthicalAmmoForSpecies(AmmoType::Rifle303FMJ174, 3));
+          isEthicalAmmoForSpecies(AmmoType::Rifle303FMJ174, 3) &&
+          isEthicalAmmoForSpecies(AmmoType::Rifle303FMJ174, 4) &&
+          isEthicalAmmoForSpecies(AmmoType::Rifle303FMJ174, 5));
 
     check(ammoCompatibleWithGear(0, AmmoType::Rifle3030FN150) &&
           ammoCompatibleWithGear(0, AmmoType::Rifle3030SP170) &&

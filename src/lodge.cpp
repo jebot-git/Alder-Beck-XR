@@ -1,4 +1,5 @@
 #include "lodge.hpp"
+#include "hunting_lure.hpp"
 #include "paths.hpp"
 #include "graphics.hpp"
 #include "habitat/habitat.hpp"
@@ -727,6 +728,17 @@ iron::WorldMesh buildCabinMesh() {
             appendGouraudBox(m, {tx - tw, 0.795f, tz - td}, {tx - tw + 0.016f, 0.816f, tz + td}, darkOak);
             appendGouraudBox(m, {tx + tw - 0.016f, 0.795f, tz - td}, {tx + tw, 0.816f, tz + td}, darkOak);
         }
+
+        // Compact carved walnut wall shelf directly beneath the Loadout Board for 3D Deer & Boar Lure props
+        // (X[-0.58..+0.08], Y[0.76..0.80], Z[kNorthWall+0.13..kNorthWall+0.34]: proud of log bellies, clear of map plinth)
+        appendGouraudBox(m, {-0.58f, 0.76f, kNorthWall + 0.13f}, {0.08f, 0.80f, kNorthWall + 0.34f}, darkOak, 3, 1, 2);
+        appendGouraudBox(m, {-0.56f, 0.71f, kNorthWall + 0.12f}, {0.06f, 0.76f, kNorthWall + 0.155f}, rackWood, 3, 1, 1);
+        for (float bx : {-0.495f, -0.005f}) {
+            appendGouraudBox(m, {bx - 0.025f, 0.65f, kNorthWall + 0.125f},
+                             {bx + 0.025f, 0.76f, kNorthWall + 0.285f}, rackWood, 1, 1, 1);
+            appendGouraudBox(m, {bx - 0.020f, 0.71f, kNorthWall + 0.285f},
+                             {bx + 0.020f, 0.76f, kNorthWall + 0.320f}, brass, 1, 1, 1);
+        }
     }
 
     // 7. Central Angled Timber Map Lectern Trestle (mated flush to tilted 0.84 x 0.84 m map backing frame!)
@@ -968,6 +980,13 @@ iron::WorldMesh buildRackHighlightMesh() {
     iron::WorldMesh m;
     constexpr Vec3 brassGlow{1.05f, 0.84f, 0.34f};
     appendGouraudBox(m, {-0.59f, -0.024f, -0.008f}, {0.59f, 0.024f, 0.008f}, brassGlow, 2, 1, 1, true);
+    return m;
+}
+
+iron::WorldMesh buildLureHighlightMesh() {
+    iron::WorldMesh m;
+    constexpr Vec3 brassGlow{1.08f, 0.86f, 0.36f};
+    appendGouraudBox(m, {-0.105f, -0.006f, -0.009f}, {0.105f, 0.006f, 0.009f}, brassGlow, 2, 1, 1, true);
     return m;
 }
 
@@ -1218,8 +1237,18 @@ const char* speciesLabel(int sp, bool plural) {
         case 1: return plural ? "DOES" : "DOE";
         case 2: return plural ? "BOARS" : "BOAR";
         case 3: return plural ? "RABBITS" : "RABBIT";
+        case 4: return plural ? "FOXES" : "FOX";
+        case 5: return plural ? "BROWN BEARS" : "BROWN BEAR";
         default: return "GAME";
     }
+}
+
+bool isBearQuest(const QuestOffer& q) {
+    if (q.freeRoam) return false;
+    for (int i = 0; i < std::min(2, q.objectiveCount); ++i) {
+        if (q.targetCount[i] > 0 && q.targetSpecies[i] == 5) return true;
+    }
+    return false;
 }
 
 std::string formatQuestTargets(const QuestOffer& q) {
@@ -1237,7 +1266,8 @@ std::string formatQuestTargets(const QuestOffer& q) {
 enum LoadoutBtnId {
     LBtnWeapon0 = 0, LBtnWeapon1 = 1, LBtnWeapon2 = 2,
     LBtnSlotBase = 10,
-    LBtnEven = 30, LBtnDefault = 31
+    LBtnEven = 30, LBtnDefault = 31,
+    LBtnLure0 = 32, LBtnLure1 = 33
 };
 
 enum QuestBtnId {
@@ -1327,6 +1357,7 @@ LodgeLogic::LodgeLogic() {
     loadout_ = defaultLoadoutConfig(WeaponKind::LeverRifle);
     initBlinds();
     ensureDefaultOffers();
+    freeRoamOffer_ = generateFreeRoamOffer(1337u);
     buildMapBase();
 }
 
@@ -1355,9 +1386,9 @@ void LodgeLogic::initBlinds() {
 void LodgeLogic::ensureDefaultOffers() {
     if (offers_.size() >= 3) return;
     offers_.clear();
-    offers_.push_back({"SMALL GAME STALK", {3, -1}, {2, 0}, 1, 90, false});
-    offers_.push_back({"MEADOW DOE",       {1, -1}, {1, 0}, 1, 110, false});
-    offers_.push_back({"TROPHY STAG",      {0, -1}, {1, 0}, 1, 160, false});
+    offers_.push_back({"SMALL GAME STALK", {3, -1}, {2, 0}, 1, 90,  false, 6.75f, WeatherPreset::ClearFair,   false});
+    offers_.push_back({"MEADOW DOE",       {1, -1}, {1, 0}, 1, 110, false, 7.25f, WeatherPreset::MorningMist, false});
+    offers_.push_back({"TROPHY STAG",      {0, -1}, {1, 0}, 1, 160, false, 17.5f, WeatherPreset::LightBreeze, false});
 }
 
 void LodgeLogic::setQuestOffers(const std::vector<QuestOffer>& offers) {
@@ -1370,17 +1401,26 @@ void LodgeLogic::setQuestOffers(const std::vector<QuestOffer>& offers) {
     dirtyQuest_ = true;
 }
 
+void LodgeLogic::setFreeRoamOffer(const QuestOffer& offer) {
+    freeRoamOffer_ = offer;
+    freeRoamOffer_.freeRoam = true;
+    if (freeRoamOffer_.title.empty()) freeRoamOffer_.title = "FREE ROAM";
+    dirtyQuest_ = true;
+}
+
 void LodgeLogic::setLastSummary(const HuntSummary& summary) {
     lastSummary_ = summary;
     dirtyQuest_ = true;
 }
 
 void LodgeLogic::setProfile(const WardrobeProfile& profile) {
+    bool scoreChanged = (profile_.careerScore != profile.careerScore);
     profile_ = profile;
     sanitizeWardrobeSelection(profile_);
     browseGlasses_ = profile_.glassesIndex;
     browseHat_ = profile_.hatIndex;
     dirtyWardrobe_ = true;
+    if (scoreChanged) dirtyQuest_ = true;
 }
 
 void LodgeLogic::selectSleeveColor(int index) {
@@ -1435,6 +1475,14 @@ bool LodgeLogic::consumeWardrobeChanged() {
 void LodgeLogic::selectWeapon(WeaponKind kind) {
     loadout_ = defaultLoadoutConfig(kind);
     dirtyLoadout_ = true;
+}
+
+void LodgeLogic::selectLure(int lureType) {
+    int clamped = std::clamp(lureType, 0, 1);
+    if (clamped != lureType_) {
+        lureType_ = clamped;
+        dirtyLoadout_ = true;
+    }
 }
 
 void LodgeLogic::adjustAmmoSlot(int slot, int delta) {
@@ -1496,10 +1544,13 @@ LodgeDeployRequest LodgeLogic::deployRequest() const {
         req.loadout = defaultLoadoutConfig(req.loadout.weapon);
     }
     req.blindIndex = blindIndex_;
+    req.lureType = lureType_;
     if (selectedQuest_ >= 0 && selectedQuest_ < int(offers_.size())) {
         req.quest = offers_[static_cast<std::size_t>(selectedQuest_)];
     } else {
-        req.quest = {"FREE ROAM", {-1, -1}, {0, 0}, 0, 0, true};
+        req.quest = freeRoamOffer_;
+        req.quest.freeRoam = true;
+        if (req.quest.title.empty()) req.quest.title = "FREE ROAM";
     }
     return req;
 }
@@ -1539,19 +1590,21 @@ std::vector<LodgeLogic::RectBtn> LodgeLogic::loadoutButtons() const {
     std::vector<RectBtn> b;
     for (int i = 0; i < 3; ++i) {
         float x0 = 0.04f + float(i) * 0.315f;
-        b.push_back({x0, 0.135f, x0 + 0.295f, 0.235f, LBtnWeapon0 + i});
+        b.push_back({x0, 0.120f, x0 + 0.295f, 0.210f, LBtnWeapon0 + i});
     }
     for (int s = 0; s < 3; ++s) {
-        float y0 = 0.305f + float(s) * 0.165f;
-        float y1 = y0 + 0.080f;
+        float by0 = 0.295f + float(s) * 0.135f;
+        float by1 = by0 + 0.070f;
         int base = LBtnSlotBase + s * 4;
-        b.push_back({0.48f, y0 + 0.045f, 0.58f, y1 + 0.045f, base + 0});
-        b.push_back({0.59f, y0 + 0.045f, 0.68f, y1 + 0.045f, base + 1});
-        b.push_back({0.78f, y0 + 0.045f, 0.87f, y1 + 0.045f, base + 2});
-        b.push_back({0.88f, y0 + 0.045f, 0.96f, y1 + 0.045f, base + 3});
+        b.push_back({0.48f, by0, 0.58f, by1, base + 0});
+        b.push_back({0.59f, by0, 0.68f, by1, base + 1});
+        b.push_back({0.78f, by0, 0.87f, by1, base + 2});
+        b.push_back({0.88f, by0, 0.96f, by1, base + 3});
     }
-    b.push_back({0.06f, 0.875f, 0.48f, 0.955f, LBtnEven});
-    b.push_back({0.52f, 0.875f, 0.94f, 0.955f, LBtnDefault});
+    b.push_back({0.06f, 0.732f, 0.48f, 0.798f, LBtnEven});
+    b.push_back({0.52f, 0.732f, 0.94f, 0.798f, LBtnDefault});
+    b.push_back({0.06f, 0.855f, 0.48f, 0.960f, LBtnLure0});
+    b.push_back({0.52f, 0.855f, 0.94f, 0.960f, LBtnLure1});
     return b;
 }
 
@@ -1686,6 +1739,8 @@ LodgeAction LodgeLogic::update(const XrPlayer& player, const XrControls& control
             setEvenAmmo();
         } else if (hoveredButton_ == LBtnDefault) {
             setDefaultAmmo();
+        } else if (hoveredButton_ == LBtnLure0 || hoveredButton_ == LBtnLure1) {
+            selectLure(hoveredButton_ - LBtnLure0);
         } else if (hoveredButton_ >= LBtnSlotBase && hoveredButton_ < LBtnSlotBase + 12) {
             int off = hoveredButton_ - LBtnSlotBase;
             int slot = off / 4;
@@ -1794,80 +1849,102 @@ bool LodgeLogic::rasterizeLoadoutIfDirty(std::vector<uint8_t>& rgba) {
 
     fillRect(rgba, W, H, 0, 0, W, H, {22, 26, 22, 255});
     strokeRect(rgba, W, H, 2, 2, W - 2, H - 2, 4, {132, 110, 68, 255});
-    fillRect(rgba, W, H, 6, 6, W - 6, 68, {32, 38, 30, 255});
-    drawText(rgba, W, H, W / 2, 18, 3, "FIREARM & AMMO", {238, 224, 184, 255}, true);
-    drawText(rgba, W, H, W / 2, 46, 2, "CHOOSE 1 WEAPON FOR THIS HUNT", {174, 186, 164, 255}, true);
+    fillRect(rgba, W, H, 6, 6, W - 6, 64, {32, 38, 30, 255});
+    drawText(rgba, W, H, W / 2, 16, 3, "FIREARM, AMMO & LURE", {238, 224, 184, 255}, true);
+    drawText(rgba, W, H, W / 2, 44, 2, "CHOOSE 1 WEAPON + 1 LURE", {174, 186, 164, 255}, true);
 
     static constexpr const char* kWeapLabels[3] = {"LEVER .30-30", "BOLT .303", "PUMP 12GA"};
     for (int i = 0; i < 3; ++i) {
         int x0 = int(std::round((0.04f + float(i) * 0.315f) * W));
         int x1 = int(std::round((0.04f + float(i) * 0.315f + 0.295f) * W));
-        int y0 = int(std::round(0.135f * H));
-        int y1 = int(std::round(0.235f * H));
+        int y0 = int(std::round(0.120f * H));
+        int y1 = int(std::round(0.210f * H));
         bool sel = (int(loadout_.weapon) == i);
         bool hov = (hoveredStation_ == Station::Loadout && hoveredButton_ == LBtnWeapon0 + i);
         Color4 bg = sel ? Color4{56, 86, 52, 255} : (hov ? Color4{52, 62, 50, 255} : Color4{34, 40, 34, 255});
         Color4 br = sel ? Color4{226, 192, 92, 255} : (hov ? Color4{176, 162, 118, 255} : Color4{84, 92, 80, 255});
         fillRect(rgba, W, H, x0, y0, x1, y1, bg);
         strokeRect(rgba, W, H, x0, y0, x1, y1, sel ? 3 : 2, br);
-        drawText(rgba, W, H, (x0 + x1) / 2, y0 + 22, 2, kWeapLabels[i],
+        drawText(rgba, W, H, (x0 + x1) / 2, y0 + 19, 2, kWeapLabels[i],
                  sel ? Color4{250, 244, 224, 255} : Color4{192, 198, 188, 255}, true);
     }
 
     int maxR = maxLoadoutRounds(loadout_.weapon);
     int totalR = loadoutTotalRounds(loadout_);
-    drawText(rgba, W, H, 24, 154, 2, "AMMUNITION BUDGET (FULL + 3 RELOADS)", {176, 188, 166, 255});
+    drawText(rgba, W, H, 24, 136, 2, "AMMUNITION BUDGET (FULL + 3 RELOADS)", {176, 188, 166, 255});
 
     for (int s = 0; s < 3; ++s) {
         AmmoType ammo = ammoForBeltSlot(loadout_.weapon, s);
-        int rowY0 = int(std::round((0.305f + float(s) * 0.165f) * H));
-        int rowY1 = rowY0 + 88;
+        int rowY0 = int(std::round((0.265f + float(s) * 0.135f) * H));
+        int rowY1 = rowY0 + 72;
         fillRect(rgba, W, H, 18, rowY0, W - 18, rowY1, {30, 35, 30, 255});
         strokeRect(rgba, W, H, 18, rowY0, W - 18, rowY1, 2, {72, 80, 68, 255});
         fillRect(rgba, W, H, 20, rowY0 + 2, 32, rowY1 - 2, ammoSwatch(ammo));
 
-        drawText(rgba, W, H, 40, rowY0 + 8,  2, ammoShortLabel(ammo), {242, 238, 222, 255});
-        drawText(rgba, W, H, 40, rowY0 + 36, 1, std::string("GAME: ") + ammoTargetGameLabel(ammo), {172, 218, 154, 255});
-        drawText(rgba, W, H, 40, rowY0 + 58, 1, ammoDetailLabel(ammo), {184, 194, 182, 255});
+        drawText(rgba, W, H, 40, rowY0 + 6,  2, ammoShortLabel(ammo), {242, 238, 222, 255});
+        drawText(rgba, W, H, 40, rowY0 + 28, 1, std::string("GAME: ") + ammoTargetGameLabel(ammo), {172, 218, 154, 255});
+        drawText(rgba, W, H, 40, rowY0 + 46, 1, ammoDetailLabel(ammo), {184, 194, 182, 255});
 
         int base = LBtnSlotBase + s * 4;
         static constexpr const char* kStepLbl[4] = {"-3", "-1", "+1", "+3"};
         static constexpr float kBtnX0[4] = {0.48f, 0.59f, 0.78f, 0.88f};
         static constexpr float kBtnX1[4] = {0.58f, 0.68f, 0.87f, 0.96f};
-        int by0 = int(std::round((0.350f + float(s) * 0.165f) * H));
-        int by1 = int(std::round((0.430f + float(s) * 0.165f) * H));
+        int by0 = int(std::round((0.295f + float(s) * 0.135f) * H));
+        int by1 = int(std::round((0.365f + float(s) * 0.135f) * H));
         for (int k = 0; k < 4; ++k) {
             int bx0 = int(std::round(kBtnX0[k] * W));
             int bx1 = int(std::round(kBtnX1[k] * W));
             bool hov = (hoveredStation_ == Station::Loadout && hoveredButton_ == base + k);
             fillRect(rgba, W, H, bx0, by0, bx1, by1, hov ? Color4{76, 98, 68, 255} : Color4{44, 52, 44, 255});
             strokeRect(rgba, W, H, bx0, by0, bx1, by1, 2, hov ? Color4{226, 194, 98, 255} : Color4{96, 108, 92, 255});
-            drawText(rgba, W, H, (bx0 + bx1) / 2, by0 + 16, 2, kStepLbl[k], {242, 240, 228, 255}, true);
+            drawText(rgba, W, H, (bx0 + bx1) / 2, by0 + 14, 2, kStepLbl[k], {242, 240, 228, 255}, true);
         }
         int countCx = int(std::round(0.73f * W));
-        drawText(rgba, W, H, countCx, by0 + 12, 3, std::to_string(loadout_.counts[s]),
+        drawText(rgba, W, H, countCx, by0 + 10, 3, std::to_string(loadout_.counts[s]),
                  loadout_.counts[s] > 0 ? Color4{244, 222, 134, 255} : Color4{118, 124, 118, 255}, true);
     }
 
-    int barY0 = 486, barY1 = 514;
+    int barY0 = 404, barY1 = 430;
     fillRect(rgba, W, H, 24, barY0, W - 24, barY1, {16, 20, 16, 255});
     int fillW = int(std::round(float(W - 52) * std::clamp(float(totalR) / float(std::max(1, maxR)), 0.f, 1.f)));
     fillRect(rgba, W, H, 26, barY0 + 2, 26 + fillW, barY1 - 2, {74, 128, 68, 255});
     strokeRect(rgba, W, H, 24, barY0, W - 24, barY1, 2, {124, 134, 114, 255});
     char totBuf[48];
     std::snprintf(totBuf, sizeof(totBuf), "TOTAL ROUNDS: %d / %d", totalR, maxR);
-    drawText(rgba, W, H, W / 2, barY0 + 7, 2, totBuf, {248, 246, 236, 255}, true);
+    drawText(rgba, W, H, W / 2, barY0 + 6, 2, totBuf, {248, 246, 236, 255}, true);
 
     auto drawPreset = [&](float fx0, float fx1, int id, const char* lbl) {
         int x0 = int(std::round(fx0 * W)), x1 = int(std::round(fx1 * W));
-        int y0 = int(std::round(0.875f * H)), y1 = int(std::round(0.955f * H));
+        int y0 = int(std::round(0.732f * H)), y1 = int(std::round(0.798f * H));
         bool hov = (hoveredStation_ == Station::Loadout && hoveredButton_ == id);
         fillRect(rgba, W, H, x0, y0, x1, y1, hov ? Color4{72, 92, 64, 255} : Color4{40, 48, 40, 255});
         strokeRect(rgba, W, H, x0, y0, x1, y1, 2, hov ? Color4{226, 194, 98, 255} : Color4{102, 112, 96, 255});
-        drawText(rgba, W, H, (x0 + x1) / 2, y0 + 16, 2, lbl, {236, 234, 222, 255}, true);
+        drawText(rgba, W, H, (x0 + x1) / 2, y0 + 13, 2, lbl, {236, 234, 222, 255}, true);
     };
     drawPreset(0.06f, 0.48f, LBtnEven, "EVEN SPLIT");
     drawPreset(0.52f, 0.94f, LBtnDefault, "DEFAULT LOAD");
+
+    drawText(rgba, W, H, W / 2, 489, 2, "HUNTING LURE (RIGHT HIP)", {226, 206, 152, 255}, true);
+    static constexpr const char* kLureTitle[2] = {"DEER LURE", "BOAR LURE"};
+    static constexpr const char* kLureSub[2]   = {"STAG & DOE CALL", "WILD BOAR GRUNT"};
+    static constexpr float kLureX0[2] = {0.06f, 0.52f};
+    static constexpr float kLureX1[2] = {0.48f, 0.94f};
+    for (int i = 0; i < 2; ++i) {
+        int x0 = int(std::round(kLureX0[i] * W));
+        int x1 = int(std::round(kLureX1[i] * W));
+        int y0 = int(std::round(0.855f * H));
+        int y1 = int(std::round(0.960f * H));
+        bool sel = (lureType_ == i);
+        bool hov = (hoveredStation_ == Station::Loadout && hoveredButton_ == LBtnLure0 + i);
+        Color4 bg = sel ? Color4{56, 86, 52, 255} : (hov ? Color4{52, 62, 50, 255} : Color4{34, 40, 34, 255});
+        Color4 br = sel ? Color4{226, 192, 92, 255} : (hov ? Color4{176, 162, 118, 255} : Color4{84, 92, 80, 255});
+        fillRect(rgba, W, H, x0, y0, x1, y1, bg);
+        strokeRect(rgba, W, H, x0, y0, x1, y1, sel ? 3 : 2, br);
+        drawText(rgba, W, H, (x0 + x1) / 2, y0 + 12, 2, kLureTitle[i],
+                 sel ? Color4{250, 244, 224, 255} : Color4{192, 198, 188, 255}, true);
+        drawText(rgba, W, H, (x0 + x1) / 2, y0 + 38, 1, kLureSub[i],
+                 sel ? Color4{186, 228, 164, 255} : Color4{152, 162, 148, 255}, true);
+    }
 
     return true;
 }
@@ -1932,22 +2009,61 @@ bool LodgeLogic::rasterizeQuestIfDirty(std::vector<uint8_t>& rgba) {
 
     fillRect(rgba, W, H, 0, 0, W, H, {28, 24, 20, 255});
     strokeRect(rgba, W, H, 2, 2, W - 2, H - 2, 4, {146, 118, 72, 255});
-    fillRect(rgba, W, H, 6, 6, W - 6, 66, {40, 32, 24, 255});
-    drawText(rgba, W, H, W / 2, 16, 3, "HUNTING BOARD", {242, 224, 178, 255}, true);
-    drawText(rgba, W, H, W / 2, 44, 2, "SELECT QUEST OR FREE ROAM", {190, 176, 146, 255}, true);
+    fillRect(rgba, W, H, 6, 6, W - 6, 68, {40, 32, 24, 255});
+    drawText(rgba, W, H, W / 2, 12, 3, "HUNTING BOARD", {242, 224, 178, 255}, true);
+    {
+        const int pts = std::max(0, profile_.careerScore);
+        const int rIdx = hunterRankIndex(pts);
+        const char* rName = hunterRankName(pts);
+        const int delta = pointsToNextRank(pts);
+        const char* nextName = nextHunterRankName(pts);
+        const bool isMaster = (delta == 0) || !nextName || !*nextName;
+        char rankBuf[96];
+        if (isMaster) {
+            std::snprintf(rankBuf, sizeof(rankBuf), "RANK: MASTER * %d PTS * TROPHY CONTRACTS", pts);
+        } else {
+            std::snprintf(rankBuf, sizeof(rankBuf), "RANK: %s * %d PTS (%d TO %s)",
+                          rName ? rName : "NOVICE", pts, delta, nextName);
+        }
+        drawText(rgba, W, H, W / 2, 40, 1, rankBuf,
+                 isMaster ? Color4{252, 214, 102, 255} : Color4{212, 198, 164, 255}, true);
+
+        // Thin gold progress bar toward next Hunter Rank (full gold at Master)
+        constexpr int bx0 = 36, bx1 = W - 36, by0 = 53, by1 = 61;
+        fillRect(rgba, W, H, bx0, by0, bx1, by1, {24, 20, 16, 255});
+        strokeRect(rgba, W, H, bx0, by0, bx1, by1, 1, {118, 96, 62, 255});
+        float frac = 1.f;
+        if (!isMaster) {
+            int curMin = hunterRankMinPoints(rIdx);
+            int nextMin = hunterRankMinPoints(rIdx + 1);
+            int span = std::max(1, nextMin - curMin);
+            frac = std::clamp(float(pts - curMin) / float(span), 0.f, 1.f);
+        }
+        int fillW = int(std::round(float((bx1 - 1) - (bx0 + 1)) * frac));
+        if (fillW > 0) {
+            fillRect(rgba, W, H, bx0 + 1, by0 + 1, bx0 + 1 + fillW, by1 - 1,
+                     isMaster ? Color4{250, 206, 86, 255} : Color4{218, 174, 72, 255});
+        }
+    }
 
     if (lastSummary_.valid) {
-        fillRect(rgba, W, H, 20, 74, W - 20, 132,
-                 lastSummary_.questCompleted ? Color4{38, 68, 42, 255} : Color4{52, 42, 32, 255});
-        strokeRect(rgba, W, H, 20, 74, W - 20, 132, 2,
-                   lastSummary_.questCompleted ? Color4{126, 212, 118, 255} : Color4{198, 152, 82, 255});
+        const bool failed = lastSummary_.reason.find("FAILED") != std::string::npos;
+        Color4 bgCol = failed ? Color4{86, 24, 22, 255}
+                     : (lastSummary_.questCompleted ? Color4{38, 68, 42, 255} : Color4{52, 42, 32, 255});
+        Color4 bdCol = failed ? Color4{238, 86, 78, 255}
+                     : (lastSummary_.questCompleted ? Color4{126, 212, 118, 255} : Color4{198, 152, 82, 255});
+        Color4 l1Col = failed ? Color4{255, 206, 198, 255} : Color4{246, 238, 212, 255};
+        Color4 l2Col = failed ? Color4{242, 174, 166, 255} : Color4{218, 226, 178, 255};
+        fillRect(rgba, W, H, 20, 74, W - 20, 132, bgCol);
+        strokeRect(rgba, W, H, 20, 74, W - 20, 132, failed ? 3 : 2, bdCol);
         std::string line1 = "LAST: " + (lastSummary_.reason.empty() ? "RETURNED" : lastSummary_.reason);
-        drawText(rgba, W, H, W / 2, 82, 2, line1, {246, 238, 212, 255}, true);
+        if (line1.size() > 37) line1.resize(37);
+        drawText(rgba, W, H, W / 2, 82, 2, line1, l1Col, true);
         char line2[80];
         std::snprintf(line2, sizeof(line2), "SCORE %+d (%s) * HARVESTS %d",
                       lastSummary_.huntScore, lastSummary_.grade ? lastSummary_.grade : "UNRATED",
                       lastSummary_.harvests);
-        drawText(rgba, W, H, W / 2, 106, 2, line2, {218, 226, 178, 255}, true);
+        drawText(rgba, W, H, W / 2, 106, 2, line2, l2Col, true);
     }
 
     auto btns = questButtons();
@@ -1958,15 +2074,42 @@ bool LodgeLogic::rasterizeQuestIfDirty(std::vector<uint8_t>& rgba) {
         int y0 = int(std::round(btn.y0 * H)), y1 = int(std::round(btn.y1 * H));
         bool sel = (selectedQuest_ == i);
         bool hov = (hoveredStation_ == Station::Quest && hoveredButton_ == QBtnOffer0 + i);
-        fillRect(rgba, W, H, x0, y0, x1, y1,
-                 sel ? Color4{56, 84, 52, 255} : (hov ? Color4{60, 52, 42, 255} : Color4{42, 36, 30, 255}));
-        strokeRect(rgba, W, H, x0, y0, x1, y1, sel ? 3 : 2,
-                   sel ? Color4{236, 202, 94, 255} : Color4{110, 96, 74, 255});
-        drawText(rgba, W, H, x0 + 16, y0 + 12, 2, q.title, {246, 240, 220, 255});
-        drawText(rgba, W, H, x0 + 16, y0 + 40, 2, formatQuestTargets(q), {176, 214, 156, 255});
+        bool bearContract = isBearQuest(q);
+        bool adverseHigh = q.adverseConditions && !bearContract;
+        Color4 cardFill = bearContract
+            ? (sel ? Color4{86, 46, 36, 255} : (hov ? Color4{72, 40, 32, 255} : Color4{56, 30, 26, 255}))
+            : (adverseHigh
+                ? (sel ? Color4{46, 68, 86, 255} : (hov ? Color4{42, 52, 66, 255} : Color4{34, 42, 54, 255}))
+                : (sel ? Color4{56, 84, 52, 255} : (hov ? Color4{60, 52, 42, 255} : Color4{42, 36, 30, 255})));
+        Color4 cardEdge = bearContract
+            ? (sel ? Color4{254, 218, 108, 255} : Color4{226, 152, 74, 255})
+            : (adverseHigh
+                ? (sel ? Color4{252, 216, 104, 255} : Color4{224, 168, 68, 255})
+                : (sel ? Color4{236, 202, 94, 255} : Color4{110, 96, 74, 255}));
+        fillRect(rgba, W, H, x0, y0, x1, y1, cardFill);
+        strokeRect(rgba, W, H, x0, y0, x1, y1, (sel || bearContract || adverseHigh) ? 3 : 2, cardEdge);
+        drawText(rgba, W, H, x0 + 16, y0 + 8, 2, q.title,
+                 bearContract ? Color4{255, 232, 186, 255}
+                              : (adverseHigh ? Color4{242, 240, 224, 255} : Color4{246, 240, 220, 255}));
+        std::string targetLine = formatQuestTargets(q);
+        if (bearContract) {
+            if (q.objectiveCount == 1 && q.targetSpecies[0] == 5 && q.targetCount[0] == 1) {
+                targetLine = "[MASTER] 1 BROWN BEAR";
+            } else {
+                targetLine = "[MASTER] " + targetLine;
+            }
+        }
+        drawText(rgba, W, H, x0 + 16, y0 + 28, 2, targetLine,
+                 bearContract ? Color4{252, 206, 108, 255}
+                              : (adverseHigh ? Color4{208, 228, 238, 255} : Color4{176, 214, 156, 255}));
+        std::string condLine = formatClockHHMM(q.startHour) + " * " + weatherPresetLabel(q.weatherPreset);
+        if (adverseHigh) condLine += " * HIGH REWARD";
+        drawText(rgba, W, H, x0 + 16, y0 + 49, 1, condLine,
+                 adverseHigh ? Color4{248, 202, 102, 255}
+                             : (bearContract ? Color4{226, 188, 146, 255} : Color4{176, 194, 174, 255}));
         if (q.rewardBonus > 0) {
             std::string bonus = "+" + std::to_string(q.rewardBonus) + " PTS";
-            drawText(rgba, W, H, x1 - 14 - int(bonus.size()) * 12, y0 + 12, 2, bonus, {244, 206, 92, 255});
+            drawText(rgba, W, H, x1 - 14 - int(bonus.size()) * 12, y0 + 8, 2, bonus, {244, 206, 92, 255});
         }
     }
 
@@ -1980,8 +2123,10 @@ bool LodgeLogic::rasterizeQuestIfDirty(std::vector<uint8_t>& rgba) {
                  sel ? Color4{52, 82, 74, 255} : (hov ? Color4{56, 54, 46, 255} : Color4{38, 36, 32, 255}));
         strokeRect(rgba, W, H, x0, y0, x1, y1, sel ? 3 : 2,
                    sel ? Color4{142, 224, 186, 255} : Color4{100, 96, 82, 255});
-        drawText(rgba, W, H, x0 + 16, y0 + 12, 2, "FREE ROAM", {242, 244, 232, 255});
-        drawText(rgba, W, H, x0 + 16, y0 + 36, 1, "EXPLORE ALDER BECK AT YOUR OWN PACE", {176, 198, 188, 255});
+        drawText(rgba, W, H, x0 + 16, y0 + 10, 2, "FREE ROAM", {242, 244, 232, 255});
+        std::string freeCond = formatClockHHMM(freeRoamOffer_.startHour) + " * "
+                             + weatherPresetLabel(freeRoamOffer_.weatherPreset) + " * OPEN RESERVE";
+        drawText(rgba, W, H, x0 + 16, y0 + 34, 1, freeCond, {186, 212, 200, 255});
     }
 
     {
@@ -2022,8 +2167,8 @@ bool LodgeLogic::rasterizeWardrobeIfDirty(std::vector<uint8_t>& rgba) {
                        + "/" + std::to_string(kAchievementCount);
     drawText(rgba, W, H, W - 18 - int(achStr.size()) * 12, 24, 2, achStr, {244, 206, 92, 255});
 
-    // Section 1: 16-Colour Sleeve Picker
-    std::string sleeveHdr = std::string("SLEEVE COLOR: ") + sleeveColorDef(profile_.sleeveColor).name;
+    // Section 1: 16-Colour Jacket & Sleeve Picker
+    std::string sleeveHdr = std::string("JACKET COLOR: ") + sleeveColorDef(profile_.sleeveColor).name;
     drawText(rgba, W, H, 24, 74, 2, sleeveHdr, {226, 214, 182, 255});
 
     auto btns = wardrobeButtons();
@@ -2134,6 +2279,9 @@ Lodge::Lodge(iron::MeshRenderer& renderer) : renderer_(renderer) {
     emberMesh_ = renderer_.upload(buildEmberMesh());
     flameMesh_ = renderer_.upload(buildFlameMesh());
     rackHighlightMesh_ = renderer_.upload(buildRackHighlightMesh());
+    lureHighlightMesh_ = renderer_.upload(buildLureHighlightMesh());
+    deerLureMesh_ = renderer_.upload(buildDeerLureMesh());
+    boarLureMesh_ = renderer_.upload(buildBoarLureMesh());
     loadoutQuad_  = renderer_.upload(buildFramedPanelQuad(LodgeLogic::LoadoutW,  LodgeLogic::LoadoutH,  {0.24f, 0.15f, 0.09f}, true));
     mapQuad_      = renderer_.upload(buildFramedPanelQuad(LodgeLogic::MapSizeM,  LodgeLogic::MapSizeM,  {0.26f, 0.16f, 0.09f}, true));
     questQuad_    = renderer_.upload(buildFramedPanelQuad(LodgeLogic::QuestW,    LodgeLogic::QuestH,    {0.26f, 0.16f, 0.09f}, true));
@@ -2189,6 +2337,9 @@ Lodge::~Lodge() {
     renderer_.release(emberMesh_);
     renderer_.release(flameMesh_);
     renderer_.release(rackHighlightMesh_);
+    renderer_.release(lureHighlightMesh_);
+    renderer_.release(deerLureMesh_);
+    renderer_.release(boarLureMesh_);
     renderer_.release(ammoPileMesh_);
     renderer_.release(loadoutQuad_);
     renderer_.release(mapQuad_);
@@ -2331,6 +2482,33 @@ void Lodge::drawInteriorScene(iron::MeshFrame frame,
         gearArts[static_cast<std::size_t>(i)]->draw(gf, 0.f, 0.f);
     }
 
+    // Carved walnut wall shelf beneath the Loadout Board: 3D Deer & Boar Lure display props + active brass bar
+    {
+        int selLure = std::clamp(logic_.selectedLure(), 0, 1);
+        static constexpr float kLureX[2] = {-0.40f, -0.10f};
+        static constexpr float kLureCenterY[2] = {0.828f, 0.837f};
+        static constexpr float kLureYaw[2] = {1.14f, -1.14f}; // +/-65 deg side-on presentation
+        constexpr float kLureZ = kNorthWall + 0.235f;
+        constexpr float kLureScale = 1.15f;
+
+        auto lhf = cf;
+        lhf.pose = avp::translation(kLureX[selLure], 0.806f, kNorthWall + 0.322f);
+        lhf.tint = {1.15f, 0.98f, 0.68f};
+        lhf.gain = 1.18f;
+        renderer_.draw(lureHighlightMesh_, lhf);
+
+        const iron::MeshRenderer::GpuMesh* lureMeshes[2] = {&deerLureMesh_, &boarLureMesh_};
+        for (int i = 0; i < 2; ++i) {
+            if (lureMeshes[i]->count == 0) continue;
+            auto lf = cf;
+            lf.pose = avp::multiply(avp::translation(kLureX[i], kLureCenterY[i], kLureZ),
+                                    avp::multiply(rotY(kLureYaw[i]),
+                                                  avp::scaling(kLureScale, kLureScale, kLureScale)));
+            lf.gain = (i == selLure) ? 1.22f : 0.90f;
+            renderer_.draw(*lureMeshes[i], lf);
+        }
+    }
+
     // Draw all Lodge UI boards with exactAtlas (textured=1 -> frame.atlas) for crisp, high-contrast 1:1 colors
     auto drawPanel = [&](const iron::MeshRenderer::GpuMesh& mesh, GLuint tex, const avp::Matrix& pose) {
         auto pf = frame;
@@ -2405,7 +2583,7 @@ void Lodge::renderMirror(const XrPlayer& player, const WardrobeProfile& profile,
     drawInteriorScene(mf, gearArts, false);
 
     // 2. Render ONLY live equipped MD3 Glasses & MD3 Hat tracked 1:1 to player.head
-    //    (zero procedural body or head — only hat, glasses, and live VR arms!)
+    //    (zero head or leg geometry — only hat, glasses, full hunting jacket, and live VR arms!)
     avp::Matrix headEyePose = resolveHeadEyePose(player);
     avp::Matrix headCenterPose = avp::multiply(headEyePose, avp::translation(0.f, -0.015f, 0.082f));
     Vec3 headFwd = normalizeSafe(matFwd(headEyePose), {0, 0, 1});
@@ -2430,7 +2608,7 @@ void Lodge::renderMirror(const XrPlayer& player, const WardrobeProfile& profile,
         }
     }
 
-    // 3. Render player's live VR arms/sleeves & wristwatch in the mirror!
+    // 3. Render player's live VR arms/sleeves, full hunting jacket & wristwatch in the mirror!
     if (drawPlayerHands) {
         drawPlayerHands(mf);
     }
@@ -2554,9 +2732,20 @@ bool testLodge() {
     };
 
     // Click Bolt .303 tab on wall-mounted Loadout board via laser
-    aimAt(logic.loadoutBoardPose(), LodgeLogic::LoadoutW, LodgeLogic::LoadoutH, 0.50f, 0.18f, true);
+    aimAt(logic.loadoutBoardPose(), LodgeLogic::LoadoutW, LodgeLogic::LoadoutH, 0.50f, 0.165f, true);
     check(logic.loadout().weapon == WeaponKind::BoltRifle, "laser click on Bolt tab should select BoltRifle");
     check(loadoutTotalRounds(logic.loadout()) == 25, "BoltRifle default should total 25");
+
+    // Verify programmatic and laser-clicked Deer / Boar Lure selection on Loadout board
+    check(logic.selectedLure() == 0, "default lodge lure should be 0 (Deer Lure)");
+    aimAt(logic.loadoutBoardPose(), LodgeLogic::LoadoutW, LodgeLogic::LoadoutH, 0.73f, 0.905f, true);
+    check(logic.selectedLure() == 1, "laser click on BOAR LURE button should select lureType 1");
+    logic.selectLure(99);
+    check(logic.selectedLure() == 1, "selectLure must clamp upper bound to 1");
+    aimAt(logic.loadoutBoardPose(), LodgeLogic::LoadoutW, LodgeLogic::LoadoutH, 0.27f, 0.905f, true);
+    check(logic.selectedLure() == 0, "laser click on DEER LURE button should select lureType 0");
+    logic.selectLure(1);
+    check(logic.selectedLure() == 1, "programmatic selectLure(1) should select Boar Lure");
 
     // Click blind #2 pin directly on reserve map table via laser
     const auto& pin2 = logic.blindPins()[2];
@@ -2578,8 +2767,8 @@ bool testLodge() {
     auto actDeploy = aimAt(logic.questBoardPose(), LodgeLogic::QuestW, LodgeLogic::QuestH, 0.50f, 0.855f, true);
     check(actDeploy == LodgeAction::Deploy, "laser click on DEPLOY button should return Deploy");
     auto req = logic.deployRequest();
-    check(req.loadout.weapon == WeaponKind::BoltRifle && req.blindIndex == 2 && req.quest.freeRoam,
-          "deployRequest must carry chosen weapon, blind, and quest");
+    check(req.loadout.weapon == WeaponKind::BoltRifle && req.blindIndex == 2 && req.quest.freeRoam && req.lureType == 1,
+          "deployRequest must carry chosen weapon, blind, quest, and lureType");
 
     auto actQuit = aimAt(logic.questBoardPose(), LodgeLogic::QuestW, LodgeLogic::QuestH, 0.50f, 0.945f, true);
     check(actQuit == LodgeAction::Quit, "laser click on QUIT button should return Quit");
@@ -2591,6 +2780,75 @@ bool testLodge() {
           "map canvas rasterization failed");
     check(logic.rasterizeQuestIfDirty(bufQ) && bufQ.size() == LodgeLogic::QuestTexW * LodgeLogic::QuestTexH * 4,
           "quest canvas rasterization failed");
+
+    // Verify Master Bear Quest display ([MASTER] badge + trophy styling), adverse high-reward styling,
+    // Free Roam clock/forecast propagation, & crimson Hunt Failed banner
+    {
+        QuestOffer customFree = generateFreeRoamOffer(9901u);
+        customFree.startHour = 17.75f;
+        customFree.weatherPreset = WeatherPreset::DenseFog;
+        logic.setFreeRoamOffer(customFree);
+        logic.selectQuest(3);
+        auto freeReq = logic.deployRequest();
+        check(freeReq.quest.freeRoam &&
+              std::abs(freeReq.quest.startHour - 17.75f) < 1e-4f &&
+              freeReq.quest.weatherPreset == WeatherPreset::DenseFog,
+              "setFreeRoamOffer must propagate startHour and weatherPreset into deployRequest");
+
+        std::vector<QuestOffer> masterOffers{
+            {"FOX STALK",   {4, -1}, {1, 0}, 1, 130, false, 6.25f,  WeatherPreset::MorningMist, false},
+            {"STORM STAG",  {0, -1}, {1, 0}, 1, 380, false, 13.50f, WeatherPreset::HeavyRain,   true},
+            {"APEX BEAR",   {5, -1}, {1, 0}, 1, 450, false, 7.00f,  WeatherPreset::RainShowers, false}
+        };
+        logic.setQuestOffers(masterOffers);
+        logic.selectQuest(2);
+        auto bearReq = logic.deployRequest();
+        check(!bearReq.quest.freeRoam && bearReq.quest.targetSpecies[0] == 5 &&
+              std::abs(bearReq.quest.startHour - 7.0f) < 1e-4f &&
+              bearReq.quest.weatherPreset == WeatherPreset::RainShowers,
+              "selecting Master Bear quest must carry species 5 and forecast conditions in deployRequest");
+        std::vector<uint8_t> bufBear;
+        check(logic.rasterizeQuestIfDirty(bufBear) && bufBear != bufQ,
+              "Master Bear and adverse high-reward quest board must rasterize distinctly");
+        // Verify adverse non-Bear card (slot 1, unselected) renders cool storm-slate fill (B > R)
+        std::size_t advOff = static_cast<std::size_t>((226 * LodgeLogic::QuestTexW + 32) * 4);
+        check(bufBear[advOff + 2] > bufBear[advOff] + 10,
+              "Adverse high-reward non-Bear quest card must render in storm-slate styling");
+
+        HuntSummary failSum{};
+        failSum.valid = true;
+        failSum.reason = "HUNT FAILED - BEAR ATTACK";
+        failSum.questCompleted = false;
+        failSum.huntScore = 0;
+        failSum.harvests = 0;
+        failSum.grade = "UNRATED";
+        logic.setLastSummary(failSum);
+        std::vector<uint8_t> bufFail;
+        check(logic.rasterizeQuestIfDirty(bufFail) && bufFail != bufBear,
+              "Failed hunt banner must re-rasterize quest board");
+        // Sample banner interior pixel (x=28, y=78) to confirm crimson failure styling
+        std::size_t pxOff = static_cast<std::size_t>((78 * LodgeLogic::QuestTexW + 28) * 4);
+        check(bufFail[pxOff] > bufFail[pxOff + 1] + 40 && bufFail[pxOff] > bufFail[pxOff + 2] + 40,
+              "Failed hunt summary banner must render in crimson");
+
+        // Verify Hunter Rank progression updates Quest Board header & gold progress bar
+        WardrobeProfile rankProf = logic.profile();
+        rankProf.careerScore = 1120; // STALKER
+        logic.setProfile(rankProf);
+        std::vector<uint8_t> bufStalker;
+        check(logic.rasterizeQuestIfDirty(bufStalker) && bufStalker != bufFail,
+              "setProfile with new careerScore must dirty and re-rasterize quest board rank header");
+
+        rankProf.careerScore = kMasterRankPoints; // MASTER
+        logic.setProfile(rankProf);
+        std::vector<uint8_t> bufMaster;
+        check(logic.rasterizeQuestIfDirty(bufMaster) && bufMaster != bufStalker,
+              "Reaching Master rank must update quest board header and progress bar");
+        // Progress bar right end (x=W-42, y=57) must be filled gold at Master
+        std::size_t barOff = static_cast<std::size_t>((57 * LodgeLogic::QuestTexW + (LodgeLogic::QuestTexW - 42)) * 4);
+        check(bufMaster[barOff] > 200 && bufMaster[barOff + 1] > 160 && bufMaster[barOff + 2] < 120,
+              "Master rank progress bar must render full gold");
+    }
 
     // Verify South-wall Wardrobe Board: 16 sleeve colors + starter vs locked glasses & hat gating
     check(std::abs(logic.wardrobeBoardPose()[14] - kWardrobeZ) < 1e-3f &&
