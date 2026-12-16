@@ -386,24 +386,37 @@ public:
 
 float saturate(float x) { return std::clamp(x, 0.f, 1.f); }
 
-float groundTrackChance(Vec3 p, int species, const Weather& w) {
+float groundTrackChance(Vec3 p, int species, const Weather& w,
+                        bool protectedTrail = false, bool running = false, bool wounded = false) {
     float waterDist = planar(p, vhunt::nearestWaterBank(p.x, p.z));
     float mud = 1.f - saturate((waterDist - 2.f) / 12.f);
     float meadow = vhunt::meadowFactor(p.x, p.z);
     float slopeSteep = saturate((.95f - vhunt::groundNormal(p.x, p.z).y) / .14f);
     float wetBoost = std::max(w.rain * .85f, w.wetness * .65f);
-    float softness = std::clamp(.22f + .26f * meadow + .68f * mud + .52f * wetBoost - .12f * slopeSteep, .14f, 1.f);
-    static constexpr float spWeight[6] = {1.00f, .72f, .96f, .48f, .58f, 1.15f};
+    float trackBoost = (wounded || (protectedTrail && running)) ? .22f : protectedTrail ? .16f : 0.f;
+    float baseSoftness = std::clamp(.30f + .26f * meadow + .68f * mud + .52f * wetBoost
+                                    + (running ? .18f : 0.f) - .12f * slopeSteep, .18f, 1.f);
+    float softness = std::clamp(baseSoftness + trackBoost, .18f, 1.f);
+    static constexpr float spWeight[6] = {1.00f, .82f, .96f, .60f, .70f, 1.15f};
     float chance = softness * spWeight[std::clamp(species, 0, 5)];
-    // Mud & wet ground preserve near-continuous prints; dry uplands cluster 2-5 prints separated by 6-20m gaps.
-    if (softness > .72f) return std::min(1.f, chance);
+    // True mud & rain-soaked ground preserve near-continuous prints.
+    if (baseSoftness > .72f) return std::min(1.f, chance);
+    // Dry uplands always form organic intermittent print clusters (never a solid rail),
+    // with wider clusters & higher in-cluster probability for stalked/wounded prey.
     float patch = .5f + .5f * std::sin(p.x * .27f + p.z * .19f + 1.1f * std::sin(p.z * .11f - p.x * .08f));
-    return (patch > (1.f - chance * 1.15f)) ? std::min(1.f, chance * 1.35f) : 0.f;
+    if (protectedTrail || wounded) {
+        const float gate = (wounded || running) ? .36f : .44f;
+        if (patch <= gate) return 0.f;
+        const float cap = (wounded || running) ? .72f : .62f;
+        return std::clamp(chance * 1.15f, .46f, cap);
+    }
+    return (patch > (1.f - chance * 1.45f)) ? std::min(1.f, chance * 1.45f) : 0.f;
 }
 
 void move(Animal& a, float speed, float dt, std::vector<Mark>& marks, AnimalSpace& space,
           const Weather& weather, Vec3 eye, std::vector<BrushStepEvent>& brushEvents,
-          std::vector<WaterSplashEvent>& animalSplashes, std::mt19937& rng) {
+          std::vector<WaterSplashEvent>& animalSplashes, std::mt19937& rng,
+          bool protectedTrail = false) {
     const bool canWade = speciesCanWade(a.species);
     const float startWd = canWade ? vhunt::waterDepth(a.p.x, a.p.z) : 0.f;
     const float wadeScale = (startWd > 0.f) ? std::clamp(1.f - .85f * startWd, .38f, .72f) : 1.f;
@@ -492,22 +505,23 @@ void move(Animal& a, float speed, float dt, std::vector<Mark>& marks, AnimalSpac
                 float amp = std::clamp(bDens * (running ? .95f : .55f) * spAmp, .20f, 1.f);
                 brushEvents.push_back({a.p, amp, snap, true, true});
             }
-            if (heavyBody && a.twigCooldown <= 0.f) {
+            if ((heavyBody || (a.species == 4 && running)) && a.twigCooldown <= 0.f) {
                 marks.push_back({a.p, a.yaw, 0.f, a.species, false, 0.f, BloodKind::LightFlesh, SignKind::BrokenTwig, false, 1.f, a.id});
                 a.twigCooldown = roll(rng, running ? 3.5f : 7.f, running ? 7.f : 15.f);
             }
             a.bushSoundTimer = running ? .45f : .85f;
         }
         float spacing = (a.species == 3) ? 1.02f : traits[std::clamp(a.species, 0, 5)].stride;
+        const bool isRunning = (a.state == Run);
         for (float along = spacing - a.stride; along <= step; along += spacing) {
             Vec3 foot = start + delta * along;
             float sideMag = (a.species == 3) ? 0.f : (a.species == 4) ? .035f : (a.species == 5) ? .14f : .07f;
             float offset = a.leftStep ? sideMag : -sideMag;
             foot = surface(foot.x + std::cos(a.yaw) * offset, foot.z - std::sin(a.yaw) * offset);
             if (!vhunt::inWater(foot.x, foot.z)) {
-                float chance = groundTrackChance(foot, a.species, weather);
+                float chance = groundTrackChance(foot, a.species, weather, protectedTrail, isRunning, a.woundedByPlayer);
                 if (chance > 0.f && (chance >= .99f || roll(rng, 0.f, 1.f) < chance)) {
-                    float trackScale = (a.state == Run) ? 1.15f : 1.0f;
+                    float trackScale = isRunning ? 1.15f : 1.0f;
                     marks.push_back({foot, a.yaw, 0, a.species, false, 0.f, BloodKind::LightFlesh, SignKind::Footprint, false, trackScale, a.id});
                 }
             }
@@ -609,7 +623,8 @@ void planActivity(Animal& a, State intent, std::mt19937& rng, const AnimalSpace&
 }
 void flee(Animal& a, Vec3 threatPos, float dt, std::vector<Mark>& marks, AnimalSpace& space,
           const Weather& weather, Vec3 eye, std::vector<BrushStepEvent>& brushEvents,
-          std::vector<WaterSplashEvent>& animalSplashes, std::mt19937& rng) {
+          std::vector<WaterSplashEvent>& animalSplashes, std::mt19937& rng,
+          bool protectedTrail = false) {
     if (!a.emigrating && a.species == 3 && planar(a.p, a.home) < .55f && planar(threatPos, a.home) > 3.f) {
         a.fear = 0.f;
         a.suspicion = std::min(a.suspicion, .25f);
@@ -682,7 +697,7 @@ void flee(Animal& a, Vec3 threatPos, float dt, std::vector<Mark>& marks, AnimalS
     }
     Vec3 before = a.p;
     move(a, traits[a.species].run * a.mobility * (1.f - .35f * a.fatigue) * (.55f + .45f * a.breath),
-         dt, marks, space, weather, eye, brushEvents, animalSplashes, rng);
+         dt, marks, space, weather, eye, brushEvents, animalSplashes, rng, protectedTrail);
     a.fledDist += planar(a.p, before);
 }
 
@@ -777,35 +792,38 @@ float evidence(const Animal& a, Vec3 observer, float moveSpeed, Stance stance, c
     return std::max({seen, heard, scent}) + .12f * std::min(seen, std::max(heard, scent));
 }
 
-float markLifetime(const Mark& m, bool protectedTrail) {
-    float base = 155.f;
-    if (m.blood || m.kind == SignKind::Blood) base = 300.f;
-    else switch (m.kind) {
-        case SignKind::Bed:        base = 420.f; break;
-        case SignKind::Droppings:  base = 260.f; break;
-        case SignKind::BrokenTwig: base = 240.f; break;
-        case SignKind::Footprint:
-        default:                   base = 155.f; break;
+std::vector<std::uint32_t> collectProtectedIds(std::uint32_t trackedAnimalId,
+                                               const std::array<RecentTracked, 2>& recentTrackedIds,
+                                               const std::vector<Animal>& animals) {
+    std::vector<std::uint32_t> ids;
+    auto pushUnique = [&ids](std::uint32_t id) {
+        if (id != 0 && std::find(ids.begin(), ids.end(), id) == ids.end()) ids.push_back(id);
+    };
+    pushUnique(trackedAnimalId);
+    for (const auto& r : recentTrackedIds) {
+        if (r.animalId != 0 && r.remainingSec > 0.f) pushUnique(r.animalId);
     }
-    if (protectedTrail) base *= 3.0f;
-    return base;
+    for (const auto& a : animals) {
+        if (a.woundedByPlayer) pushUnique(a.id);
+    }
+    return ids;
 }
 
-// Per-species fair mark cap (max 450/species, 1800 total) so high-density rabbits never
-// evict Stag/Doe/Boar trails; actively tracked AND player-wounded animal trails receive
-// 3x erosion lifetime and strict immunity from cap eviction.
-void pruneMarks(std::vector<Mark>& marks, std::uint32_t trackedAnimalId, const std::vector<Animal>& animals) {
-    std::vector<std::uint32_t> protectedIds;
-    if (trackedAnimalId != 0) protectedIds.push_back(trackedAnimalId);
-    for (const auto& a : animals) {
-        if (a.woundedByPlayer && a.id != 0 && a.id != trackedAnimalId) protectedIds.push_back(a.id);
-    }
+// Per-species fair mark cap (max 650/species, 3600 total) so high-density rabbits never
+// evict Stag/Doe/Boar/Fox/Bear trails; actively tracked, recently tracked (180s grace),
+// AND player-wounded animal trails receive 4x erosion lifetime and strict immunity from cap eviction.
+void pruneMarks(std::vector<Mark>& marks, std::uint32_t trackedAnimalId,
+                const std::array<RecentTracked, 2>& recentTrackedIds, const std::vector<Animal>& animals) {
+    const auto protectedIds = collectProtectedIds(trackedAnimalId, recentTrackedIds, animals);
     auto isProtected = [&protectedIds](const Mark& m) {
         if (m.animalId == 0 || protectedIds.empty()) return false;
         return std::find(protectedIds.begin(), protectedIds.end(), m.animalId) != protectedIds.end();
     };
-    std::erase_if(marks, [&](const Mark& m) { return m.age + m.weathering > markLifetime(m, isProtected(m)); });
-    constexpr int kMaxPerSpecies = 450;
+    std::erase_if(marks, [&](const Mark& m) {
+        const SignKind resolved = m.blood ? SignKind::Blood : m.kind;
+        return m.age + m.weathering > ::reserve::markLifetime(resolved, isProtected(m));
+    });
+    constexpr int kMaxPerSpecies = 650;
     std::array<int, 6> counts{};
     for (const auto& m : marks) {
         if (!isProtected(m)) counts[std::clamp(m.species, 0, 5)]++;
@@ -833,8 +851,8 @@ void pruneMarks(std::vector<Mark>& marks, std::uint32_t trackedAnimalId, const s
             });
         }
     }
-    if (marks.size() > 2400) {
-        int over = int(marks.size()) - 2400;
+    if (marks.size() > 3600) {
+        int over = int(marks.size()) - 3600;
         std::erase_if(marks, [&](const Mark& m) {
             if (over <= 0) return false;
             if (!isProtected(m)) {
@@ -852,18 +870,18 @@ void seedTracksForAnimal(const Animal& a, std::vector<Mark>& marks, std::mt19937
     float dist = planar(from, to);
     if (vhunt::walkable(from.x, from.z)) {
         float bedScale = (a.species == 3) ? .45f : (a.species == 4) ? .58f : (a.species == 2) ? .90f : (a.species == 5) ? 1.35f : 1.10f;
-        marks.push_back({from, a.yaw, roll(rng, 35.f, 125.f), a.species, false, 0.f,
+        marks.push_back({from, a.yaw, roll(rng, 20.f, 85.f), a.species, false, 0.f,
                          BloodKind::LightFlesh, SignKind::Bed, false, bedScale, a.id});
     }
     if (dist > 1.5f) {
         Vec3 dir = (to - from) * (1.f / dist);
         float trailYaw = std::atan2(-dir.x, -dir.z);
-        int steps = std::clamp(int(dist / 3.5f), 2, 7);
+        int steps = std::clamp(int(dist / 2.6f), 3, 9);
         for (int s = 1; s <= steps; ++s) {
             float frac = float(s) / float(steps + 1);
             Vec3 pt = surface(from.x + dir.x * dist * frac, from.z + dir.z * dist * frac);
             if (!vhunt::walkable(pt.x, pt.z)) continue;
-            float age = std::lerp(115.f, 12.f, frac);
+            float age = std::lerp(75.f, 6.f, frac);
             marks.push_back({pt, trailYaw, age, a.species, false, 0.f,
                              BloodKind::LightFlesh, SignKind::Footprint, false, 1.f, a.id});
             if (s == steps / 2) {
@@ -892,13 +910,14 @@ void registerLegacyInjury(Animal& a) {
     a.fear = 12;
 }
 
-void condition(Animal& a, float dt, std::vector<Mark>& marks) {
+void condition(Animal& a, float dt, std::vector<Mark>& marks, std::mt19937& rng) {
     bool running = a.state == Run, resting = a.state == Rest;
     a.fatigue = saturate(a.fatigue + dt * (running ? .037f : resting ? -.056f : -.014f));
     float breathGoal = saturate(1.f - .53f * a.trauma - .25f * a.fatigue);
     a.breath += (breathGoal - a.breath) * std::min(1.f, dt * (running ? .13f : .24f));
-    if (a.trauma == 0 && a.bleed == 0 && a.circulation == 1) return;
+    if (a.trauma == 0 && a.bleed == 0 && a.circulation == 1 && a.residualBloodTimer <= 0.f) return;
     if (a.bleed > 0) {
+        const float prevBleed = a.bleed;
         // Severe arterial/lung hemorrhage resists clotting; flesh wounds clot normally.
         float vitalClotScale = (a.bloodKind == BloodKind::HeavyArterial) ? 0.12f
                              : (a.bloodKind == BloodKind::FrothyLung)    ? 0.28f
@@ -909,10 +928,27 @@ void condition(Animal& a, float dt, std::vector<Mark>& marks) {
         a.bleed = std::max(0.f, a.bleed - dt * a.clot * (.00035f + .004f * a.vitality) * vitalClotScale);
         a.drip -= dt;
         if (a.drip <= 0 && a.bleed > .001f) {
-            marks.push_back({a.p, a.yaw, 0, a.species, true, 0.f, a.bloodKind, SignKind::Blood, false, 1.f, a.id});
-            a.drip = std::clamp(.035f / std::max(.001f, a.bleed), .32f, 3.8f);
+            if (!vhunt::inWater(a.p.x, a.p.z)) {
+                marks.push_back({a.p, a.yaw, 0, a.species, true, 0.f, a.bloodKind, SignKind::Blood, false, 1.f, a.id});
+            }
+            // Natural bleed-proportional drip spacing with +/-18% organic jitter
+            // (arterial/lung ~4-7m, liver/gut ~7-12m, flesh ~10-15m at Run).
+            a.drip = std::clamp(.055f / std::max(.001f, a.bleed), .85f, 3.4f) * roll(rng, .82f, 1.18f);
+        }
+        // Start a 22s faint residual spotting tail (2-3 drops spaced 4.5-6.5s) once hemorrhage clots off.
+        if (a.woundedByPlayer && prevBleed > .001f && a.bleed <= .001f) {
+            a.residualBloodTimer = 22.f;
+            a.drip = std::min(a.drip, roll(rng, 4.5f, 6.5f));
         }
     } else {
+        if (a.woundedByPlayer && a.residualBloodTimer > 0.f) {
+            a.residualBloodTimer = std::max(0.f, a.residualBloodTimer - dt);
+            a.drip -= dt;
+            if (a.drip <= 0.f && !vhunt::inWater(a.p.x, a.p.z)) {
+                marks.push_back({a.p, a.yaw, 0, a.species, true, 0.f, a.bloodKind, SignKind::Blood, false, .62f, a.id});
+                a.drip = roll(rng, 4.5f, 6.5f);
+            }
+        }
         a.circulation = saturate(a.circulation + dt * (resting ? .007f : .002f));
         a.trauma = std::max(0.f, a.trauma - dt * (resting ? .012f : .003f));
     }
@@ -1166,7 +1202,7 @@ void spawnImmigrantPack(const PendingPack& pack, Vec3 eye, std::vector<Animal>& 
         a.nerve = roll(rng, .85f, 1.13f);
         a.vitality = roll(rng, .15f, .93f);
         a.hunger = roll(rng, .35f, .68f);
-        a.scatTimer = roll(rng, 25.f, 110.f);
+        a.scatTimer = roll(rng, 18.f, 68.f);
         a.twigCooldown = roll(rng, 4.f, 18.f);
         a.callTimer = roll(rng, 12.f, 48.f);
         a.shelterNeed = roll(rng, .05f, .30f);
@@ -1183,6 +1219,32 @@ void spawnImmigrantPack(const PendingPack& pack, Vec3 eye, std::vector<Animal>& 
     }
 }
 } // namespace
+
+float markLifetime(SignKind kind, bool protectedMark) {
+    float base = 360.f;
+    switch (kind) {
+        case SignKind::Blood:      base = 720.f; break;
+        case SignKind::Bed:        base = 780.f; break;
+        case SignKind::Droppings:  base = 540.f; break;
+        case SignKind::BrokenTwig: base = 480.f; break;
+        case SignKind::Footprint:
+        default:                   base = 360.f; break;
+    }
+    if (protectedMark) base *= 4.0f;
+    return base;
+}
+
+bool Sim::isProtectedTrackAnimal(std::uint32_t animalId) const {
+    if (animalId == 0) return false;
+    if (trackedAnimalId == animalId) return true;
+    for (const auto& r : recentTrackedIds) {
+        if (r.animalId == animalId && r.remainingSec > 0.f) return true;
+    }
+    for (const auto& a : animals) {
+        if (a.id == animalId && a.woundedByPlayer) return true;
+    }
+    return false;
+}
 
 const char* signKindName(SignKind kind) {
     switch (kind) {
@@ -1470,7 +1532,7 @@ Sim::Sim(std::uint32_t seed, int day, BearSpawnMode bearMode) : rng(seed) {
             a.vitality = roll(rng, .15f, .93f);
             a.hunger = roll(rng, .36f, .81f);
             a.time = roll(rng, 0, 1.5f);
-            a.scatTimer = roll(rng, 25.f, 110.f);
+            a.scatTimer = roll(rng, 18.f, 68.f);
             a.twigCooldown = roll(rng, 4.f, 18.f);
             a.callTimer = roll(rng, 8.f, 45.f);
             a.alarmCallCooldown = 0.f;
@@ -1524,7 +1586,7 @@ Sim::Sim(std::uint32_t seed, int day, BearSpawnMode bearMode) : rng(seed) {
         bear.vitality = roll(rng, .65f, .95f);
         bear.hunger = roll(rng, .35f, .75f);
         bear.time = roll(rng, 0.f, 1.5f);
-        bear.scatTimer = roll(rng, 40.f, 120.f);
+        bear.scatTimer = roll(rng, 28.f, 82.f);
         bear.twigCooldown = roll(rng, 5.f, 16.f);
         bear.callTimer = roll(rng, 45.f, 110.f);
         bear.shelterNeed = roll(rng, .05f, .25f);
@@ -1548,7 +1610,7 @@ Sim::Sim(std::uint32_t seed, int day, BearSpawnMode bearMode) : rng(seed) {
     for (const auto& a : animals) {
         seedTracksForAnimal(a, marks, rng);
     }
-    pruneMarks(marks, trackedAnimalId, animals);
+    pruneMarks(marks, trackedAnimalId, recentTrackedIds, animals);
 }
 
 void Sim::clearStartVicinity(Vec3 startPos, float minDist) {
@@ -1632,7 +1694,7 @@ void Sim::clearStartVicinity(Vec3 startPos, float minDist) {
     }
     if (movedAny) {
         std::erase_if(marks, [&](const Mark& m) { return planar(m.p, startPos) < minDist * .65f; });
-        pruneMarks(marks, trackedAnimalId, animals);
+        pruneMarks(marks, trackedAnimalId, recentTrackedIds, animals);
     }
 }
 
@@ -2001,6 +2063,24 @@ bool Sim::interact(Vec3 eye, Vec3 lookDir) {
             stats.tracksInspected += 1;
         }
         if (best->animalId != 0) {
+            if (trackedAnimalId != 0 && trackedAnimalId != best->animalId) {
+                // Keep a 2-slot 180s grace history so inspecting a stray track never strips
+                // protection from the stalked animal's trail.
+                if (recentTrackedIds[0].animalId == trackedAnimalId) {
+                    recentTrackedIds[0].remainingSec = 180.f;
+                } else if (recentTrackedIds[1].animalId == trackedAnimalId) {
+                    recentTrackedIds[1] = recentTrackedIds[0];
+                    recentTrackedIds[0] = {trackedAnimalId, 180.f};
+                } else {
+                    recentTrackedIds[1] = recentTrackedIds[0];
+                    recentTrackedIds[0] = {trackedAnimalId, 180.f};
+                }
+            }
+            for (auto& r : recentTrackedIds) {
+                if (r.animalId == best->animalId) {
+                    r = {0, 0.f};
+                }
+            }
             trackedAnimalId = best->animalId;
         }
         SignKind resolvedKind = best->blood ? SignKind::Blood : best->kind;
@@ -2149,19 +2229,31 @@ void Sim::tick(float dt, Vec3 eye, float moveSpeed, Stance stance) {
     cooldown = std::max(0.f, cooldown - dt);
     if (autoWeather) weather.advance(dt, hour);
     else weather.advanceStatic(dt, hour);
+    for (auto& r : recentTrackedIds) {
+        if (r.animalId != 0) {
+            r.remainingSec = std::max(0.f, r.remainingSec - dt);
+            if (r.remainingSec <= 0.f) r.animalId = 0;
+        }
+    }
     signTick += dt;
     const float windSpeedNow = planar({}, weather.wind);
-    // Rain washes out tracks/blood rapidly (1 + 2.6*rain); wind erodes dry dust/twig tracks;
-    // dry fog/mist preserves damp ground impressions slightly (~0.82x erosion).
+    // Rain weathers normal tracks/blood (1 + 1.9*rain); protected stalked/wounded trails resist rain washout (0.35x wear).
+    // Dry fog/mist preserves damp ground impressions slightly (~0.82x erosion).
     const float dryFogHold = (weather.rain < .05f && weather.fog > .15f) ? (-.18f * weather.fog) : 0.f;
-    const float wearRate = 2.6f * weather.rain + .45f * saturate(windSpeedNow / 10.f) + .25f * weather.gust + dryFogHold;
+    const float wearRate = 1.9f * weather.rain + .45f * saturate(windSpeedNow / 10.f) + .25f * weather.gust + dryFogHold;
     signWear += dt * wearRate;
     if (signTick >= .5f) {
+        const auto protectedIds = collectProtectedIds(trackedAnimalId, recentTrackedIds, animals);
+        auto isProtectedMark = [&protectedIds](const Mark& m) {
+            if (m.animalId == 0 || protectedIds.empty()) return false;
+            return std::find(protectedIds.begin(), protectedIds.end(), m.animalId) != protectedIds.end();
+        };
         for (auto& m : marks) {
             m.age += signTick;
-            m.weathering = std::max(-0.22f * m.age, m.weathering + signWear);
+            const float wearDelta = isProtectedMark(m) ? (signWear * .35f) : signWear;
+            m.weathering = std::max(-0.22f * m.age, m.weathering + wearDelta);
         }
-        pruneMarks(marks, trackedAnimalId, animals);
+        pruneMarks(marks, trackedAnimalId, recentTrackedIds, animals);
         signTick = signWear = 0;
     }
 
@@ -2256,6 +2348,7 @@ void Sim::tick(float dt, Vec3 eye, float moveSpeed, Stance stance) {
                 }
                 hit->clot = 0.f;
                 hit->drip = 0.f;
+                hit->residualBloodTimer = 0.f;
 
                 if (res.exited) {
                     pushWound(*hit, bestHit.localExit, woundStainRadius(hit->species, wScale * 1.15f));
@@ -2324,9 +2417,10 @@ void Sim::tick(float dt, Vec3 eye, float moveSpeed, Stance stance) {
                     marks.push_back({hit->p, hit->yaw, 0.f, hit->species, true, 0.f, hit->bloodKind, SignKind::Blood, false, 1.f, hit->id});
                     state(*hit, Fall);
                 } else {
-                    if (res.bloodKind == BloodKind::HeavyArterial || res.bloodKind == BloodKind::FrothyLung) {
-                        marks.push_back({hit->p, hit->yaw, 0.f, hit->species, true, 0.f, hit->bloodKind, SignKind::Blood, false, 1.f, hit->id});
-                    }
+                    // Always drop an immediate impact blood mark on every non-antler body hit
+                    // (including DarkVisceral liver/gut and LightFlesh hits) so the hunter can read hit sign.
+                    const float impactScale = (res.bloodKind == BloodKind::LightFlesh) ? .85f : 1.f;
+                    marks.push_back({hit->p, hit->yaw, 0.f, hit->species, true, 0.f, res.bloodKind, SignKind::Blood, false, impactScale, hit->id});
                     hit->threat = eye;
                     if (hit->species == 5 && !playerMauled && planar(hit->p, eye) < 75.f) {
                         // Provoked/wounded Brown Bear roars and commits to an aggressive charge!
@@ -2345,6 +2439,8 @@ void Sim::tick(float dt, Vec3 eye, float moveSpeed, Stance stance) {
             } else {
                 // Synthetic zero-velocity test fixture preserves legacy vitality-driven curve.
                 registerLegacyInjury(*hit);
+                hit->residualBloodTimer = 0.f;
+                marks.push_back({hit->p, hit->yaw, 0.f, hit->species, true, 0.f, hit->bloodKind, SignKind::Blood, false, .85f, hit->id});
                 hit->threat = eye;
                 if (hit->species == 5 && !playerMauled && planar(hit->p, eye) < 75.f) {
                     hit->assaultState = AssaultState::Charging;
@@ -2376,7 +2472,7 @@ void Sim::tick(float dt, Vec3 eye, float moveSpeed, Stance stance) {
             a.assaultTimer = 0.f;
             continue;
         }
-        condition(a, dt, marks);
+        condition(a, dt, marks, rng);
         if (a.health <= .06f) {
             if (a.hitSummary.fatalOrgan == Organ::None) a.hitSummary.fatalOrgan = a.hitSummary.primaryOrgan;
             if (a.deathTime < 0.f) a.deathTime = simTime;
@@ -2400,10 +2496,10 @@ void Sim::tick(float dt, Vec3 eye, float moveSpeed, Stance stance) {
         a.scatTimer -= dt;
         if (!inWaterTile && a.scatTimer <= 0.f && (a.state == Feed || a.state == Walk || a.state == Idle)) {
             marks.push_back({a.p, a.yaw, 0.f, a.species, false, 0.f, BloodKind::LightFlesh, SignKind::Droppings, false, 1.f, a.id});
-            a.scatTimer = roll(rng, 38.f, 88.f);
+            a.scatTimer = roll(rng, 28.f, 68.f);
         }
         a.twigCooldown = std::max(0.f, a.twigCooldown - dt);
-        if (!inWaterTile && (a.species <= 2 || a.species == 5) && a.twigCooldown <= 0.f) {
+        if (!inWaterTile && (a.species <= 2 || a.species == 5 || (a.species == 4 && a.state == Run)) && a.twigCooldown <= 0.f) {
             bool bolting = (a.state == Run && a.time < .35f);
             bool inCover = (a.state == Walk || a.state == Run) &&
                            (vhunt::bushDensity(a.p.x, a.p.z) > .1f ||
@@ -2426,6 +2522,8 @@ void Sim::tick(float dt, Vec3 eye, float moveSpeed, Stance stance) {
         if (stimulus > .20f) a.threat = eye;
         a.waryTimer = std::max(0.f, a.waryTimer - dt);
         a.alarm = std::max(0.f, a.alarm - dt);
+        a.alertCooldown = std::max(0.f, a.alertCooldown - dt);
+        if (a.state != Alert) a.alertHold = 0.f;
         if (a.lureDecayTimer > 0.f) {
             a.lureDecayTimer = std::max(0.f, a.lureDecayTimer - dt);
             if (a.lureDecayTimer <= 0.f) a.lureHeardCount = 0;
@@ -2604,7 +2702,7 @@ void Sim::tick(float dt, Vec3 eye, float moveSpeed, Stance stance) {
                     }
                 }
                 float chargeSpeed = 7.8f * a.mobility * (1.f - .20f * a.fatigue) * (.65f + .35f * a.breath);
-                move(a, chargeSpeed, dt, marks, space, weather, eye, brushEvents, animalSplashes, rng);
+                move(a, chargeSpeed, dt, marks, space, weather, eye, brushEvents, animalSplashes, rng, isProtectedTrackAnimal(a.id));
                 checkMaul();
                 continue;
             }
@@ -2740,7 +2838,7 @@ void Sim::tick(float dt, Vec3 eye, float moveSpeed, Stance stance) {
                 a.beddedSign = false;
                 if (nextSt == Run) {
                     a.vigilance = 0;
-                    flee(a, a.threat, dt, marks, space, weather, eye, brushEvents, animalSplashes, rng);
+                    flee(a, a.threat, dt, marks, space, weather, eye, brushEvents, animalSplashes, rng, isProtectedTrackAnimal(a.id));
                 } else if (nextSt == Feed || nextSt == Drink) {
                     planActivity(a, nextSt, rng, space, animals);
                 } else {
@@ -2767,21 +2865,85 @@ void Sim::tick(float dt, Vec3 eye, float moveSpeed, Stance stance) {
                 continue;
             }
             a.vigilance = 0;
-            flee(a, a.threat, dt, marks, space, weather, eye, brushEvents, animalSplashes, rng);
+            flee(a, a.threat, dt, marks, space, weather, eye, brushEvents, animalSplashes, rng, isProtectedTrackAnimal(a.id));
             continue;
         }
-        if (a.suspicion > .40f * a.nerve) {
+        if (a.suspicion > .40f * a.nerve && a.alertCooldown <= 0.f) {
             a.preyAnimalId = 0;
             if (a.state == Rest) {
                 if (rabbitHidingAtWarren) continue;
                 startGetUp(a, Alert, true);
                 continue;
             }
-            a.vigilance = 0;
-            state(a, Alert);
-            a.route.clear();
+            if (a.state != Alert || a.alertHold <= 0.f) {
+                const float minHold = (a.species == 3 || a.species == 4) ? 3.0f : 4.0f;
+                const float maxHold = (a.species == 3 || a.species == 4) ? 4.5f : 7.0f;
+                a.alertHold = roll(rng, minHold, maxHold);
+                a.vigilance = 0.f;
+                state(a, Alert);
+                a.route.clear();
+            }
+            a.alertHold -= dt;
             a.yaw = std::atan2(a.p.x - a.threat.x, a.p.z - a.threat.z);
-            continue;
+            if (a.alertHold > 0.f) {
+                continue;
+            }
+            // Bounded scan window expired: resolve naturally instead of staying frozen in Alert.
+            if (stimulus > .35f || a.suspicion > .40f * a.nerve) {
+                const float awayAng = std::atan2(a.p.z - a.threat.z, a.p.x - a.threat.x);
+                const float slipDist = (a.species == 3) ? roll(rng, 18.f, 32.f) : roll(rng, 28.f, 55.f);
+                constexpr float slipBound = vhunt::playLimit - 24.f;
+                Vec3 bestSlip{};
+                float bestScore = -1e9f;
+                for (float turn : {0.f, .45f, -.45f, .95f, -.95f, 1.45f, -1.45f}) {
+                    float ang = awayAng + turn;
+                    Vec3 cand = nearbyGround({
+                        std::clamp(a.p.x + slipDist * std::cos(ang), -slipBound, slipBound),
+                        0.f,
+                        std::clamp(a.p.z + slipDist * std::sin(ang), -slipBound, slipBound)
+                    });
+                    if (planar(cand, a.p) < 8.f) continue;
+                    float awayGain = planar(cand, a.threat) - planar(a.p, a.threat);
+                    float coverBonus = 0.f;
+                    Vec3 probe{cand.x, cand.y + .75f, cand.z};
+                    for (int k = 0; k < 4; ++k) {
+                        float pa = k * (iron::pi * .5f);
+                        if (vhunt::trunkContact(probe, {cand.x + 7.f * std::cos(pa), cand.y + .75f, cand.z + 7.f * std::sin(pa)}) <= 1.f)
+                            coverBonus += 14.f;
+                    }
+                    float score = awayGain + coverBonus - std::abs(turn) * 18.f;
+                    if (score > bestScore) {
+                        bestScore = score;
+                        bestSlip = cand;
+                    }
+                }
+                bool slipped = false;
+                if (bestScore > -1e8f && navigate(a, bestSlip)) {
+                    a.intent = Idle;
+                    state(a, Walk);
+                    a.waryTimer = std::max(a.waryTimer, 30.f);
+                    a.suspicion = std::min(a.suspicion, .32f * a.nerve);
+                    a.alertCooldown = roll(rng, 10.f, 16.f);
+                    a.alertHold = 0.f;
+                    slipped = true;
+                }
+                if (!slipped) {
+                    if (stimulus > .70f) {
+                        a.fear = std::max(a.fear, 6.f);
+                        a.waryTimer = std::max(a.waryTimer, 30.f);
+                        a.alertCooldown = roll(rng, 10.f, 16.f);
+                        a.alertHold = 0.f;
+                        flee(a, a.threat, dt, marks, space, weather, eye, brushEvents, animalSplashes, rng, isProtectedTrackAnimal(a.id));
+                    } else {
+                        state(a, Idle);
+                        a.pause = roll(rng, 1.5f, 2.5f);
+                        a.suspicion = std::min(a.suspicion, .32f * a.nerve);
+                        a.alertCooldown = roll(rng, 6.f, 10.f);
+                        a.alertHold = 0.f;
+                    }
+                }
+                continue;
+            }
         }
         if (a.state == Alert && a.vigilance > 0) {
             a.vigilance -= dt;
@@ -2800,9 +2962,22 @@ void Sim::tick(float dt, Vec3 eye, float moveSpeed, Stance stance) {
             continue;
         }
         if (a.state == Run || a.state == Alert) {
+            const bool wasSuspicionAlert = (a.state == Alert && a.alertHold > 0.f);
+            a.alertHold = 0.f;
             a.route.clear();
-            state(a, Idle);
-            a.pause = a.waryTimer > 0.f ? 2.5f : 1.5f;
+            if (wasSuspicionAlert) {
+                a.alertCooldown = std::max(a.alertCooldown, roll(rng, 6.f, 10.f));
+                if (a.intent == Feed && a.hunger > .16f) {
+                    state(a, Feed);
+                    a.pause = std::max(a.pause, 16.f);
+                } else {
+                    state(a, Idle);
+                    a.pause = roll(rng, 1.5f, 2.5f);
+                }
+            } else {
+                state(a, Idle);
+                a.pause = a.waryTimer > 0.f ? 2.5f : 1.5f;
+            }
         }
 
         // Red Fox (species 4) small-predator stalking behavior near active rabbits:
@@ -2836,7 +3011,7 @@ void Sim::tick(float dt, Vec3 eye, float moveSpeed, Stance stance) {
                     }
                 }
                 if (a.state == Walk && !a.route.empty()) {
-                    move(a, tr.walk * .92f, dt, marks, space, weather, eye, brushEvents, animalSplashes, rng);
+                    move(a, tr.walk * .92f, dt, marks, space, weather, eye, brushEvents, animalSplashes, rng, isProtectedTrackAnimal(a.id));
                     continue;
                 }
             } else if (a.preyAnimalId != 0) {
@@ -2887,9 +3062,9 @@ void Sim::tick(float dt, Vec3 eye, float moveSpeed, Stance stance) {
                      : canSleep ? Rest
                      : (a.hunger > .32f || a.mateNeed > .72f) ? Feed
                      : Idle;
-        if (a.state != Walk || (!a.lureActive && desire == Drink && a.intent != Drink)) planActivity(a, desire, rng, space, animals);
+        if (a.state != Walk || (!a.lureActive && a.alertCooldown <= 0.f && desire == Drink && a.intent != Drink)) planActivity(a, desire, rng, space, animals);
         if (a.state != Walk) continue;
-        move(a, a.lureActive ? (tr.walk * .82f) : tr.walk, dt, marks, space, weather, eye, brushEvents, animalSplashes, rng);
+        move(a, a.lureActive ? (tr.walk * .82f) : tr.walk, dt, marks, space, weather, eye, brushEvents, animalSplashes, rng, isProtectedTrackAnimal(a.id));
         if (a.state == Walk && a.route.empty()) {
             if (a.lureActive) {
                 a.lureActive = false;

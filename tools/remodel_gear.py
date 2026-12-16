@@ -279,6 +279,24 @@ def make_front_blade(x_c, y_tip, z_c, base_y, half_w, depth, uv_pt):
     )
 
 
+def make_front_bead_pedestal(x_c, y_post_top, z_c, base_y, base_top_y,
+                             post_half_w, post_depth, base_half_w, base_depth, uv_pt):
+    """Build a stepped front bead pedestal with zero coplanar overlap against barrel or bead.
+
+    Base anchors inside solid barrel steel (`base_y`, well above bore ceiling) and rises clearly
+    above the barrel top flat (`base_top_y`); post embeds 1 MD3 tick inside the base and caps
+    strictly below the brass bead equator (`y_post_top`).
+    """
+    bz0, bz1 = z_c - base_depth * 0.5, z_c + base_depth * 0.5
+    pz0, pz1 = z_c - post_depth * 0.5, z_c + post_depth * 0.5
+    return concat_meshes(
+        make_box((x_c - base_half_w, base_y, bz0),
+                 (x_c + base_half_w, base_top_y, bz1), uv_pt),
+        make_box((x_c - post_half_w, base_top_y - 0.0005, pz0),
+                 (x_c + post_half_w, y_post_top, pz1), uv_pt),
+    )
+
+
 def make_receiver_bridge_u_notch(x_c, y_notch, z_c, leg_base_y, half_span, leg_w,
                                  bridge_y0, half_gap, ear_w, ear_h, depth, uv_pt):
     """Build a crisp receiver-mounted bridge U-notch sight clearing a top bolt channel."""
@@ -539,9 +557,18 @@ def remodel_lightning(src_dir: Path, out_dir: Path):
         raise RuntimeError('Failed to locate pump/bolt components in lightning.md3')
 
     # Crisp level shotgun sights mounted on RECEIVER TOP (Z = -0.0700):
-    # X = +0.0002 (bore plane), Y = +0.0954 (+23.7 mm over bore, 0.000 deg level)
+    # X = +0.0002 (bore plane), Y = +0.0954 (+23.7 mm over bore, 0.000 deg level).
+    # Front pedestal base sits inside solid barrel wall (Y=0.0840, clear of bore ceiling 0.0820)
+    # and rises +2.44 mm above barrel top flat (0.0869 -> 0.0894) with zero coplanar overlap;
+    # narrow post caps at Y=0.0938 (-1.65 mm below shotgun brass bead center Y=0.0954).
     rear_sight = make_rear_u_notch(0.0002, 0.0954, -0.0700, 0.0865, 0.0020, 0.0028, 0.0036, 0.0065, steel_uv)
-    front_sight = make_front_blade(0.0002, 0.0954, -0.6600, 0.0820, 0.0012, 0.0090, bright_uv)
+    front_sight = make_front_bead_pedestal(
+        0.0002, 0.0938, -0.6600,
+        base_y=0.0840, base_top_y=0.0894,
+        post_half_w=0.00095, post_depth=0.0049,
+        base_half_w=0.0025, base_depth=0.0150,
+        uv_pt=bright_uv,
+    )
 
     # Static body minus pump forend & crooked old sights (keep top receiver rib/roof intact!)
     # + continuous mag tube + crisp dark-charcoal ejection port plate strictly inside ray-cast-verified
@@ -613,12 +640,74 @@ def remodel_lightning(src_dir: Path, out_dir: Path):
               *safety_mesh, pivot=safety_pivot)
 
 
+def update_lightning_front_sight(out_dir: Path):
+    """Replace only the front sight pedestal in an already-remodeled lightning.md3."""
+    md3_path = out_dir / 'lightning.md3'
+    v, uv, n, tr = load_md3(md3_path)
+    tc = connected_components(v, tr)
+    tga = out_dir / 'lightning.tga'
+    bright_uv = sample_uv_by_luma(tga, uv, np.ones(len(uv), dtype=bool), 130.0)
+
+    old_front_mask = np.zeros(len(tr), dtype=bool)
+    matched_comps = 0
+    for c in np.unique(tc):
+        m = tc == c
+        if int(m.sum()) != 12:
+            continue
+        pts = v[np.unique(tr[m])]
+        lo, hi = pts.min(0), pts.max(0)
+        if lo[2] < -0.64 and hi[2] > -0.68 and lo[1] > 0.080 and (hi[0] - lo[0]) < 0.008:
+            old_front_mask |= m
+            matched_comps += 1
+    if matched_comps != 2 or int(old_front_mask.sum()) != 24:
+        raise RuntimeError(f'Expected 2 front sight boxes (24 tris) in lightning.md3, found {matched_comps} ({int(old_front_mask.sum())} tris)')
+
+    front_sight = make_front_bead_pedestal(
+        0.0002, 0.0938, -0.6600,
+        base_y=0.0840, base_top_y=0.0894,
+        post_half_w=0.00095, post_depth=0.0049,
+        base_half_w=0.0025, base_depth=0.0150,
+        uv_pt=bright_uv,
+    )
+    updated = concat_meshes(slice_tris(v, uv, n, tr, ~old_front_mask), front_sight)
+    write_md3(md3_path, 'lightning', 'gear/lightning.tga', *updated)
+
+    # Reload and mathematically verify >= 1.9 mm clearance from all barrel/bore horizontal faces
+    vv, _, _, tt = load_md3(md3_path)
+    ttc = connected_components(vv, tt)
+    barrel_ys, sight_ys = [], []
+    for ti, tri in enumerate(tt):
+        p = vv[tri]
+        if p[:, 2].min() > -0.640 or p[:, 2].max() < -0.680 or p[:, 1].max() < 0.075:
+            continue
+        nm = np.cross(p[1] - p[0], p[2] - p[0])
+        nlen = float(np.linalg.norm(nm))
+        if nlen < 1e-12 or abs(nm[1] / nlen) < 0.85:
+            continue
+        y_val = float(p[:, 1].mean())
+        if int((ttc == ttc[ti]).sum()) == 12:
+            sight_ys.append(y_val)
+        else:
+            barrel_ys.append(y_val)
+    min_dy = min(abs(sy - by) for sy in sight_ys for by in barrel_ys)
+    print(f'  [OK] lightning front sight horizontal min |dY| vs barrel/bore = {min_dy * 1000:.2f} mm')
+    if min_dy < 0.0019:
+        raise RuntimeError(f'Front sight too close to barrel/bore plane: {min_dy * 1000:.2f} mm < 1.9 mm')
+
+
 def main():
     root = Path(__file__).resolve().parents[1]
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--source-dir', type=Path, default=root / 'assets' / 'gear')
+    parser.add_argument('--update-lightning-sight', action='store_true',
+                        help='Update only the shotgun front sight pedestal in assets/gear/lightning.md3')
     args = parser.parse_args()
     out_dir = root / 'assets' / 'gear'
+    if args.update_lightning_sight:
+        print('Updating lightning.md3 front sight bead pedestal...')
+        update_lightning_front_sight(out_dir)
+        print('Done.')
+        return
     print('Remodeling CC0 OGA firearms into articulated MD3 sub-parts...')
     remodel_hunting(args.source_dir, out_dir)
     remodel_enfield(args.source_dir, out_dir)

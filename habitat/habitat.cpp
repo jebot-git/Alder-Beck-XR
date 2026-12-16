@@ -1644,11 +1644,15 @@ Vec3 resolveMove(Vec3 from, Vec3 to, bool isPlayer, float dt, float* slideCarry,
 
     if (!canStand(cx, cz)) {
         // Entity is already stranded on a steep slope, rock rim, or water margin:
-        // allow escape toward walkable ground or any step that strictly reduces standPenalty.
+        // smoothly step out toward walkable ground (dt-bounded for the player to prevent
+        // 25 cm backward snap-back teleports) or any step that strictly reduces standPenalty.
         float curPen = standPenalty(cx, cz);
         float bestPen = curPen;
         float bestX = cx, bestZ = cz;
         bool foundValid = false;
+        const float stepMag = isPlayer
+            ? std::clamp(std::max(moveLen, 2.2f * std::min(std::max(dt, .011f), .05f)), .025f, .12f)
+            : std::clamp(moveLen, .18f, .75f);
         auto consider = [&](float nx, float nz) {
             bool valid = canStand(nx, nz);
             float pen = valid ? 0.f : standPenalty(nx, nz);
@@ -1658,10 +1662,12 @@ Vec3 resolveMove(Vec3 from, Vec3 to, bool isPlayer, float dt, float* slideCarry,
                 bestPen = pen; bestX = nx; bestZ = nz;
             }
         };
-        if (moveLen > 1e-6f) consider(to.x, to.z);
+        if (moveLen > 1e-6f) {
+            float s = std::min(moveLen, stepMag);
+            consider(cx + (dx / moveLen) * s, cz + (dz / moveLen) * s);
+        }
         Vec3 n = groundNormal(cx, cz);
         float downLen = std::hypot(n.x, n.z);
-        float stepMag = std::clamp(moveLen, .25f, .95f);
         if (downLen > 1e-5f) {
             consider(cx + (n.x / downLen) * stepMag, cz + (n.z / downLen) * stepMag);
         }
@@ -1669,77 +1675,128 @@ Vec3 resolveMove(Vec3 from, Vec3 to, bool isPlayer, float dt, float* slideCarry,
             float ang = tau * float(k) / 12.f;
             consider(cx + std::cos(ang) * stepMag, cz + std::sin(ang) * stepMag);
         }
-        if (!foundValid && bestPen >= curPen - 1e-4f) {
-            for (float rad : {1.2f, 2.2f, 3.4f}) {
-                for (int k = 0; k < 12; ++k) {
-                    float ang = tau * float(k) / 12.f;
+        // Multi-radius direction probe so narrow walkable strips are found without overshooting.
+        if (!foundValid) {
+            for (float rad : {.25f, .60f, 1.4f, 2.6f}) {
+                float bestDirDist = 1e9f;
+                bool foundAtRad = false;
+                float dirX = 0.f, dirZ = 0.f;
+                for (int k = 0; k < 16; ++k) {
+                    float ang = tau * float(k) / 16.f;
                     float tx = cx + std::cos(ang) * rad, tz = cz + std::sin(ang) * rad;
                     if (canStand(tx, tz)) {
-                        float s = std::min(stepMag, rad);
-                        bestX = cx + std::cos(ang) * s;
-                        bestZ = cz + std::sin(ang) * s;
-                        foundValid = true;
-                        break;
+                        float dTo = std::hypot(tx - to.x, tz - to.z);
+                        if (!foundAtRad || dTo < bestDirDist) {
+                            foundAtRad = true;
+                            bestDirDist = dTo;
+                            dirX = std::cos(ang);
+                            dirZ = std::sin(ang);
+                        }
                     }
                 }
-                if (foundValid) break;
-            }
-        }
-        cx = bestX; cz = bestZ;
-    } else if (moveLen > 1e-6f) {
-        if (stepSafe(cx, cz, to.x, to.z)) {
-            cx = to.x; cz = to.z;
-        } else {
-            // Try axis sliding (preferring the axis with larger desired component).
-            bool moved = false;
-            bool xFirst = std::abs(dx) >= std::abs(dz);
-            float candX[2] = {xFirst ? to.x : cx, xFirst ? cx : to.x};
-            float candZ[2] = {xFirst ? cz : to.z, xFirst ? to.z : cz};
-            for (int k = 0; k < 2; ++k) {
-                if (std::hypot(candX[k] - cx, candZ[k] - cz) > 1e-6f &&
-                    stepSafe(cx, cz, candX[k], candZ[k])) {
-                    cx = candX[k]; cz = candZ[k];
-                    moved = true;
+                if (foundAtRad) {
+                    float s = std::min(stepMag, rad);
+                    bestX = cx + dirX * s;
+                    bestZ = cz + dirZ * s;
+                    foundValid = true;
                     break;
                 }
             }
-            if (!moved) {
-                // Contour slide around boulders/trees/steep embankments.
-                float baseAng = std::atan2(dz, dx);
-                for (float turn : {.65f, -.65f, 1.15f, -1.15f}) {
-                    float nx = cx + std::cos(baseAng + turn) * moveLen * .65f;
-                    float nz = cz + std::sin(baseAng + turn) * moveLen * .65f;
-                    if (stepSafe(cx, cz, nx, nz)) {
-                        cx = nx; cz = nz;
-                        break;
-                    }
+        }
+        cx = bestX; cz = bestZ;
+        if (slideCarry) *slideCarry = std::max(0.f, *slideCarry - std::max(dt, 0.f) * 3.f);
+    } else {
+        // Unified player movement + movement-gated downhill slope slide on steep embankments.
+        // Combining uphill damping and downhill drift into ONE net displacement eliminates
+        // uphill-vs-downhill ping-pong stutter while keeping stationary players firmly planted.
+        float netDx = dx, netDz = dz;
+        Vec3 n = groundNormal(cx, cz);
+        float downLen = std::hypot(n.x, n.z);
+        bool slideActive = false;
+        if (isPlayer && dt > 0.f) {
+            constexpr float slideStartCos = .8870108f; // cos(27.5 deg) engage
+            constexpr float slideStopCos  = .9063078f; // cos(25.0 deg) hysteresis release
+            constexpr float playerMaxCos  = .8290376f; // cos(34.0 deg) climb cap
+            float carry = slideCarry ? *slideCarry : (hasInput ? 1.f : 0.f);
+            const bool onSlope = (carry > 1e-4f) ? (n.y < slideStopCos) : (n.y < slideStartCos);
+            if (onSlope && hasInput) {
+                carry = std::min(1.f, carry + dt * 4.5f);
+            } else {
+                carry = std::max(0.f, carry - dt * (onSlope ? 2.8f : 4.5f));
+            }
+            if (slideCarry) *slideCarry = carry;
+            if (onSlope && downLen > 1e-5f) {
+                float ux = n.x / downLen, uz = n.z / downLen;
+                // Smoothly damp ONLY the uphill stick component as slope approaches 34 deg,
+                // preserving 100% of tangential/cross-slope and downhill control.
+                float dotDown = netDx * ux + netDz * uz;
+                if (dotDown < 0.f) {
+                    float steepFrac = saturate((slideStartCos - n.y) / (slideStartCos - playerMaxCos));
+                    float removeUp = (-dotDown) * (0.85f * steepFrac);
+                    netDx += ux * removeUp;
+                    netDz += uz * removeUp;
+                }
+                if (carry > 1e-4f) {
+                    float severity = saturate((slideStopCos - n.y) / (slideStopCos - playerMaxCos));
+                    float slideDist = (1.6f * severity * carry) * std::min(dt, .1f);
+                    netDx += ux * slideDist;
+                    netDz += uz * slideDist;
+                    slideActive = true;
                 }
             }
         }
-    }
-
-    // Movement-gated downhill hill slide for the player on steep embankments (> 27 deg).
-    // Stationary players (no input and zero carry) have static friction and never slide.
-    if (isPlayer && dt > 0.f) {
-        Vec3 n = groundNormal(cx, cz);
-        constexpr float slideStartCos = .8910065f; // cos(27 deg)
-        const bool steep = n.y < slideStartCos;
-        float carry = slideCarry ? *slideCarry : (hasInput ? 1.f : 0.f);
-        if (steep && hasInput) {
-            carry = std::min(1.f, carry + dt * 4.5f);
-        } else {
-            carry = std::max(0.f, carry - dt * (steep ? 2.5f : 4.0f));
-        }
-        if (slideCarry) *slideCarry = carry;
-        if (steep && carry > 1e-4f) {
-            float downLen = std::hypot(n.x, n.z);
-            if (downLen > 1e-5f) {
-                float severity = saturate((slideStartCos - n.y) / (slideStartCos - .80f));
-                float slideDist = (2.2f * severity * carry) * std::min(dt, .1f);
-                float sx = cx + (n.x / downLen) * slideDist;
-                float sz = cz + (n.z / downLen) * slideDist;
-                if (stepSafe(cx, cz, sx, sz)) {
-                    cx = sx; cz = sz;
+        float netLen = std::hypot(netDx, netDz);
+        if (netLen > 1e-6f) {
+            if (stepSafe(cx, cz, cx + netDx, cz + netDz)) {
+                cx += netDx; cz += netDz;
+            } else {
+                bool moved = false;
+                // Prefer slope-tangent glide when on an embankment so hitting a steep ridge
+                // smoothly follows the contour instead of dead-stopping.
+                if (isPlayer && downLen > 1e-5f) {
+                    float tx = -n.z / downLen, tz = n.x / downLen;
+                    float dotT = netDx * tx + netDz * tz;
+                    if (std::abs(dotT) > 1e-5f) {
+                        float gx = cx + tx * dotT, gz = cz + tz * dotT;
+                        if (stepSafe(cx, cz, gx, gz)) {
+                            cx = gx; cz = gz;
+                            moved = true;
+                        }
+                    }
+                }
+                if (!moved) {
+                    // Try axis sliding (preferring the axis with larger desired component).
+                    bool xFirst = std::abs(netDx) >= std::abs(netDz);
+                    float candX[2] = {xFirst ? (cx + netDx) : cx, xFirst ? cx : (cx + netDx)};
+                    float candZ[2] = {xFirst ? cz : (cz + netDz), xFirst ? (cz + netDz) : cz};
+                    for (int k = 0; k < 2; ++k) {
+                        if (std::hypot(candX[k] - cx, candZ[k] - cz) > 1e-6f &&
+                            stepSafe(cx, cz, candX[k], candZ[k])) {
+                            cx = candX[k]; cz = candZ[k];
+                            moved = true;
+                            break;
+                        }
+                    }
+                }
+                if (!moved) {
+                    // Full contour sweep (including perpendicular +-90 deg & downhill-biased +-115 deg)
+                    // plus half-step fallback so rock-slope pockets & steep ridges glide cleanly.
+                    float baseAng = std::atan2(netDz, netDx);
+                    for (float scale : {.85f, .50f}) {
+                        for (float turn : {.45f, -.45f, .90f, -.90f, 1.35f, -1.35f, 1.57f, -1.57f, 2.00f, -2.00f}) {
+                            float nx = cx + std::cos(baseAng + turn) * netLen * scale;
+                            float nz = cz + std::sin(baseAng + turn) * netLen * scale;
+                            if (stepSafe(cx, cz, nx, nz)) {
+                                cx = nx; cz = nz;
+                                moved = true;
+                                break;
+                            }
+                        }
+                        if (moved) break;
+                    }
+                }
+                if (!moved && slideActive && !hasInput && slideCarry) {
+                    *slideCarry = 0.f; // stop coasting cleanly if boxed in on all angles
                 }
             }
         }
@@ -2117,6 +2174,59 @@ void checkHabitat() {
         }
     }
     require(verifiedSlide,"movement-gated steep slope hill slide check failed");
+    // Regression: walking continuously into a steep 30..38 deg ridge must glide smoothly
+    // without >10 cm backward stutter-teleports or stuck-in-place lockups, and stranded
+    // rock/slope edge recovery must remain dt-bounded (no 25 cm snap-back).
+    {
+        bool verifiedRidgeWalk=false;
+        for(float z=-480;z<=480 && !verifiedRidgeWalk;z+=13.f) for(float x=-480;x<=480 && !verifiedRidgeWalk;x+=13.f) {
+            Vec3 n=groundNormal(x,z);
+            if(n.y<.875f && n.y>.832f && playerWalkable(x,z)) {
+                float downLen=std::hypot(n.x,n.z);
+                if(downLen<1e-4f) continue;
+                // Walk diagonally uphill (30 deg off straight uphill) across 60 physics ticks at 90 Hz
+                float ux=-n.x/downLen, uz=-n.z/downLen; // uphill
+                float tx=-uz, tz=ux;                     // cross-slope tangent
+                float dirX=ux*.866f+tx*.5f, dirZ=uz*.866f+tz*.5f;
+                Vec3 pos{x,groundHeight(x,z),z};
+                float carry=0.f;
+                float maxSingleStep=0.f;
+                float totalProgress=0.f;
+                int stuckTicks=0;
+                constexpr float dtStep=1.f/90.f;
+                for(int t=0;t<60;++t) {
+                    Vec3 next=resolveMove(pos,{pos.x+dirX*2.4f*dtStep,pos.y,pos.z+dirZ*2.4f*dtStep},true,dtStep,&carry);
+                    float d=std::hypot(next.x-pos.x,next.z-pos.z);
+                    maxSingleStep=std::max(maxSingleStep,d);
+                    totalProgress+=d;
+                    if(d<1e-4f) ++stuckTicks;
+                    pos=next;
+                }
+                require(maxSingleStep<.10f,"slope slide caused >10cm stutter/teleport step");
+                require(totalProgress>.15f && stuckTicks<20,"player got stuck in place on steep ridge");
+                // Releasing input stops hill slide cleanly
+                for(int k=0;k<45;++k) pos=resolveMove(pos,pos,true,dtStep,&carry);
+                require(carry<=1e-4f,"ridge walk hill slide failed to stop after releasing input");
+                verifiedRidgeWalk=true;
+            }
+        }
+        require(verifiedRidgeWalk,"no steep ridge found for stutter/stuck regression check");
+
+        // Verify stranded-on-steep-pixel escape is smooth (<= 0.12 m/tick, zero 25 cm snap-back)
+        bool verifiedStranded=false;
+        for(float z=-480;z<=480 && !verifiedStranded;z+=17.f) for(float x=-480;x<=480 && !verifiedStranded;x+=17.f) {
+            Vec3 n=groundNormal(x,z);
+            if(n.y<.825f && n.y>.75f && !playerWalkable(x,z)) {
+                Vec3 start{x,groundHeight(x,z),z};
+                float carry=.5f;
+                Vec3 out=resolveMove(start,start,true,1.f/90.f,&carry);
+                float d=std::hypot(out.x-start.x,out.z-start.z);
+                require(d<=.125f,"stranded player escape teleported >12.5cm in one 90Hz tick");
+                verifiedStranded=true;
+            }
+        }
+        require(verifiedStranded,"no steep unwalkable rim found for stranded escape check");
+    }
     Vec3 s1=randomStartPosition(101), s2=randomStartPosition(90210);
     require(std::hypot(s1.x-s2.x,s1.z-s2.z)>5.f,"randomStartPosition failed to vary by seed");
     for(Vec3 s:{s1,s2}) {

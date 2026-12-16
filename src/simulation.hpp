@@ -146,12 +146,15 @@ struct Animal {
     BloodKind bloodKind = BloodKind::LightFlesh;
     HitSummary hitSummary{};
 
-    // Normal wildlife sign & vocalization timers
-    float scatTimer = 55.f;
+    // Normal wildlife sign, alert-exit & vocalization timers
+    float scatTimer = 40.f;
     float twigCooldown = 0.f;
     bool beddedSign = false;
     float callTimer = 28.f;
     float alarmCallCooldown = 0.f;
+    float residualBloodTimer = 0.f;
+    float alertHold = 0.f;
+    float alertCooldown = 0.f;
 
     // 4 basic needs (hunger & thirst above) + slow migration & post-startle wariness
     float shelterNeed = 0.f;
@@ -316,6 +319,13 @@ std::vector<QuestOffer> generateQuestOffers(std::uint32_t seed, bool masterUnloc
                                             bool bearQuestCompleted = false);
 
 void advanceShot(Shot&, const Weather&, float);
+// Shared erosion lifetime (seconds) for wildlife signs; protected (tracked / recently-tracked / wounded) trails last 4x.
+float markLifetime(SignKind kind, bool protectedMark);
+
+struct RecentTracked {
+    std::uint32_t animalId = 0;
+    float remainingSec = 0.f;
+};
 
 struct Sim {
     std::vector<Animal> animals;
@@ -345,6 +355,7 @@ struct Sim {
     std::array<std::uint32_t, 16> hitDischarges{};
     int hitDischargeCursor = 0;
     std::uint32_t trackedAnimalId = 0;
+    std::array<RecentTracked, 2> recentTrackedIds{};
     std::uint32_t nextAnimalId = 1;
     std::vector<PendingPack> pendingPacks;
     std::uint32_t migrationEpoch = 0;
@@ -372,6 +383,8 @@ struct Sim {
     bool interact(Vec3 eye, Vec3 lookDir);
     // Optical rangefinder raycast (animals, tree trunks, terrain); returns metres or -1 if sky/beyond maxDist.
     float measureRange(Vec3 origin, Vec3 dir, float maxDist = 700.f, int* hitSpecies = nullptr) const;
+    // True if animalId is actively tracked, within recent-tracking grace (180s), or wounded by the player.
+    bool isProtectedTrackAnimal(std::uint32_t animalId) const;
     // Relocate any animal within minDist of startPos so the player never spawns on top of game.
     void clearStartVicinity(Vec3 startPos, float minDist = 115.f);
     // Broad rough hunting habitat areas (4-6 clusters) for cartographic map circles.

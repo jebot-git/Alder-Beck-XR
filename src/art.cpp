@@ -617,41 +617,33 @@ void GroundShadows::draw(iron::MeshRenderer& r, iron::MeshFrame frame, const Sim
 
 void drawSign(iron::MeshRenderer& renderer, const iron::MeshFrame& frame, const Sim& sim, Vec3 eye) {
     iron::WorldMesh m;
-    auto isWoundedAnimal = [&](std::uint32_t id) {
-        if (id == 0) return false;
-        for (const auto& a : sim.animals) {
-            if (a.id == id) return a.woundedByPlayer;
-        }
-        return false;
-    };
     for (auto& sign : sim.marks) {
         SignKind kind = sign.blood ? SignKind::Blood : sign.kind;
-        const bool tracked = (sim.trackedAnimalId != 0 && sign.animalId == sim.trackedAnimalId);
-        const bool protectedTrail = tracked || isWoundedAnimal(sign.animalId);
-        float maxVis = (kind == SignKind::Footprint) ? (protectedTrail ? 46.f : 36.f)
-                     : (kind == SignKind::Droppings) ? (protectedTrail ? 48.f : 40.f)
-                                                     : 58.f;
+        const bool protectedTrail = sim.isProtectedTrackAnimal(sign.animalId);
+        float maxVis = (kind == SignKind::Footprint) ? (protectedTrail ? 60.f : 44.f)
+                     : (kind == SignKind::Droppings) ? (protectedTrail ? 62.f : 48.f)
+                                                     : 68.f;
         if (planar(eye, sign.p) > maxVis) continue;
         float c = std::cos(sign.yaw), s = std::sin(sign.yaw);
-        float life = (kind == SignKind::Blood) ? 300.f
-                   : (kind == SignKind::Bed) ? 420.f
-                   : (kind == SignKind::Droppings) ? 260.f
-                   : (kind == SignKind::BrokenTwig) ? 240.f
-                                                    : 155.f;
-        if (protectedTrail) life *= 3.0f;
-        float erosion = (sign.age + sign.weathering) / life;
-        float remaining = std::clamp(1 - erosion, 0.f, 1.f);
+        float life = markLifetime(kind, protectedTrail);
+        float erosion = (sign.age + sign.weathering) / std::max(1.f, life);
+        float remaining = std::clamp(1.f - erosion, 0.f, 1.f);
+        // Plateau legibility curve: full size & contrast while remaining >= 0.35,
+        // tapering gently near expiry (min 68% radius, max 38% ground-color blend).
+        float tFade = (remaining >= .35f) ? 1.f : std::clamp(remaining / .35f, 0.f, 1.f);
+        float colorBlend = .38f * (1.f - tFade);
+        float sizeScale = .68f + .32f * tFade;
         auto worldVert = [&](float x, float z, float yBias, Vec3 color) {
             float px = sign.p.x + c * x + s * z, pz = sign.p.z - s * x + c * z;
             return iron::WorldVertex{{px, vhunt::groundHeight(px, pz) + yBias, pz}, color};
         };
-        auto disc = [&](float dx, float dz, float w, float h, Vec3 color, float yBias = .022f) {
-            color = color * (.42f + .58f * remaining) + Vec3{.44f, .42f, .25f} * (.58f * (1 - remaining));
-            if (tracked && kind != SignKind::Blood) {
-                color = color * .78f + Vec3{.68f, .55f, .26f} * .22f;
+        auto disc = [&](float dx, float dz, float w, float h, Vec3 color, float yBias = .036f) {
+            color = color * (1.f - colorBlend) + Vec3{.44f, .42f, .25f} * colorBlend;
+            if (protectedTrail && kind != SignKind::Blood) {
+                color = color * .76f + Vec3{.68f, .55f, .26f} * .24f;
             }
-            w *= .4f + .6f * remaining;
-            h *= .4f + .6f * remaining;
+            w *= sizeScale;
+            h *= sizeScale;
             for (int i = 0; i < 7; ++i) {
                 float a = i * 2 * iron::pi / 7, b = (i + 1) * 2 * iron::pi / 7;
                 m.push_back(worldVert(dx, dz, yBias, color));
@@ -659,8 +651,12 @@ void drawSign(iron::MeshRenderer& renderer, const iron::MeshFrame& frame, const 
                 m.push_back(worldVert(dx + w * std::cos(a), dz + h * std::sin(a), yBias, color));
             }
         };
-        auto strip = [&](float x0, float z0, float x1, float z1, float halfW, Vec3 color, float yBias = .026f) {
-            color = color * (.50f + .50f * remaining) + Vec3{.36f, .33f, .22f} * (.50f * (1 - remaining));
+        auto strip = [&](float x0, float z0, float x1, float z1, float halfW, Vec3 color, float yBias = .042f) {
+            color = color * (1.f - colorBlend) + Vec3{.36f, .33f, .22f} * colorBlend;
+            if (protectedTrail && kind != SignKind::Blood) {
+                color = color * .82f + Vec3{.72f, .58f, .30f} * .18f;
+            }
+            halfW *= sizeScale;
             float dx = x1 - x0, dz = z1 - z0;
             float len = std::max(1e-4f, std::hypot(dx, dz));
             float nx = -dz / len * halfW, nz = dx / len * halfW;
@@ -670,59 +666,128 @@ void drawSign(iron::MeshRenderer& renderer, const iron::MeshFrame& frame, const 
             auto v3 = worldVert(x1 - nx, z1 - nz, yBias, color);
             m.insert(m.end(), {v0, v2, v1, v0, v3, v2});
         };
-        Vec3 soil{.20f, .16f, .10f};
+        auto mound = [&](float dx, float dz, float rx, float rz, float height, Vec3 baseColor, float lobeYaw = 0.f) {
+            Vec3 col = baseColor * (1.f - colorBlend) + Vec3{.44f, .42f, .25f} * colorBlend;
+            if (protectedTrail && kind != SignKind::Blood) {
+                col = col * .76f + Vec3{.68f, .55f, .26f} * .24f;
+            }
+            rx *= sizeScale;
+            rz *= sizeScale;
+            height *= sizeScale;
+            constexpr int kSegs = 6;
+            constexpr float kBaseY = .004f;
+            const float midY = kBaseY + height * .64f;
+            const float topY = kBaseY + height;
+            const float cl = std::cos(lobeYaw), sl = std::sin(lobeYaw);
+            auto norm3 = [](Vec3 v) {
+                float len = std::sqrt(std::max(1e-12f, product(v, v)));
+                return v * (1.f / len);
+            };
+            const Vec3 sunDir = norm3({-.45f, .85f, .25f});
+            auto shade = [&](Vec3 nLocal, float ambient, float sunGain) {
+                Vec3 nRot{cl * nLocal.x + sl * nLocal.z, nLocal.y, -sl * nLocal.x + cl * nLocal.z};
+                Vec3 nWorld{c * nRot.x + s * nRot.z, nRot.y, -s * nRot.x + c * nRot.z};
+                float ndl = std::max(0.f, product(norm3(nWorld), sunDir));
+                return col * (ambient + sunGain * ndl);
+            };
+            auto pt = [&](float lx, float lz, float yBias, Vec3 vCol) {
+                float ox = dx + cl * lx + sl * lz;
+                float oz = dz - sl * lx + cl * lz;
+                return worldVert(ox, oz, yBias, vCol);
+            };
+            iron::WorldVertex baseRing[kSegs];
+            iron::WorldVertex midRing[kSegs];
+            for (int i = 0; i < kSegs; ++i) {
+                float a = i * 2.f * iron::pi / float(kSegs);
+                float ca = std::cos(a), sa = std::sin(a);
+                // Grounded AO at base skirt (~0.62) and sunlit mid flank
+                Vec3 baseCol = shade(norm3({ca, .28f, sa}), .55f, .14f);
+                Vec3 midCol  = shade(norm3({ca * .78f, .62f, sa * .78f}), .78f, .28f);
+                baseRing[i] = pt(rx * ca, rz * sa, kBaseY, baseCol);
+                midRing[i]  = pt(rx * .72f * ca, rz * .72f * sa, midY, midCol);
+            }
+            // Sunlit crown apex (~1.12)
+            iron::WorldVertex apex = pt(0.f, 0.f, topY, shade({0.f, 1.f, 0.f}, 1.03f, .10f));
+            for (int i = 0; i < kSegs; ++i) {
+                int j = (i + 1) % kSegs;
+                m.insert(m.end(), {baseRing[i], midRing[i], baseRing[j],
+                                   baseRing[j], midRing[i], midRing[j],
+                                   apex, midRing[j], midRing[i]});
+            }
+        };
+        Vec3 soil{.18f, .14f, .085f};
         switch (kind) {
-            case SignKind::Blood:
+            case SignKind::Blood: {
+                constexpr float kBloodBoost = 1.18f;
                 switch (sign.bloodKind) {
                     case BloodKind::HeavyArterial:
-                        disc(.07f, 0.f, .092f, .128f, {.58f, .05f, .038f});
-                        disc(-.05f, .11f, .048f, .042f, {.50f, .045f, .035f});
-                        disc(.12f, -.08f, .034f, .038f, {.54f, .05f, .036f});
+                        disc(.07f, 0.f, .092f * kBloodBoost, .128f * kBloodBoost, {.58f, .05f, .038f});
+                        disc(-.05f, .11f, .048f * kBloodBoost, .042f * kBloodBoost, {.50f, .045f, .035f});
+                        disc(.12f, -.08f, .034f * kBloodBoost, .038f * kBloodBoost, {.54f, .05f, .036f});
                         break;
                     case BloodKind::FrothyLung:
-                        disc(.06f, 0.f, .072f, .095f, {.60f, .15f, .14f});
-                        disc(-.03f, .08f, .038f, .032f, {.74f, .33f, .31f});
+                        disc(.06f, 0.f, .072f * kBloodBoost, .095f * kBloodBoost, {.60f, .15f, .14f});
+                        disc(-.03f, .08f, .038f * kBloodBoost, .032f * kBloodBoost, {.74f, .33f, .31f});
                         break;
                     case BloodKind::DarkVisceral:
-                        disc(.05f, 0.f, .062f, .082f, {.24f, .042f, .030f});
-                        disc(-.04f, .09f, .030f, .024f, {.19f, .035f, .025f});
+                        disc(.05f, 0.f, .062f * kBloodBoost, .082f * kBloodBoost, {.26f, .045f, .032f});
+                        disc(-.04f, .09f, .030f * kBloodBoost, .024f * kBloodBoost, {.21f, .038f, .028f});
                         break;
                     case BloodKind::LightFlesh:
                     default:
-                        disc(.05f, 0.f, .046f, .062f, {.40f, .055f, .038f});
-                        disc(-.03f, .08f, .024f, .020f, {.33f, .040f, .030f});
+                        disc(.05f, 0.f, .046f * kBloodBoost, .062f * kBloodBoost, {.42f, .058f, .040f});
+                        disc(-.03f, .08f, .024f * kBloodBoost, .020f * kBloodBoost, {.35f, .042f, .032f});
                         break;
                 }
                 break;
+            }
             case SignKind::Droppings: {
-                Vec3 fresh{.13f, .095f, .058f};
+                Vec3 fresh{.145f, .105f, .064f};
                 if (sign.species == 5) {
-                    // Brown Bear: heavy broad omnivore scat mound
-                    disc(-.052f, -.025f, .066f, .052f, fresh * .88f, .027f);
-                    disc(.048f, .032f, .060f, .048f, fresh * .96f, .027f);
-                    disc(.006f, -.070f, .050f, .042f, fresh * .84f, .027f);
-                    disc(-.018f, .055f, .044f, .038f, fresh * .92f, .027f);
+                    // Brown Bear: 4 overlapping sculpted 3D lobes (4.8–6.8 cm tall)
+                    mound(-.048f, -.020f, .072f, .058f, .068f, fresh * .88f, .25f);
+                    mound(.044f,  .028f,  .066f, .054f, .060f, fresh * .96f, -.35f);
+                    mound(.008f,  -.068f, .056f, .048f, .054f, fresh * .84f, .15f);
+                    mound(-.018f, .054f,  .050f, .044f, .048f, fresh * .92f, -.20f);
                 } else if (sign.species == 4) {
-                    // Red Fox: slender tapered canine scat twist
-                    disc(-.012f, -.026f, .016f, .034f, fresh * .95f, .025f);
-                    disc(.010f, .024f, .013f, .028f, fresh * 1.05f, .025f);
-                    disc(.018f, .056f, .008f, .014f, fresh * .90f, .025f);
+                    // Red Fox: 3 elongated twisted/tapered canine scat segments (2.4–3.2 cm tall)
+                    mound(-.014f, -.026f, .018f, .042f, .032f, fresh * .95f, .22f);
+                    mound(.010f,  .022f,  .016f, .036f, .028f, fresh * 1.05f, -.28f);
+                    mound(.020f,  .058f,  .011f, .022f, .024f, fresh * .90f, -.42f);
                 } else if (sign.species == 2) {
-                    // Boar: larger dark clumped scat
-                    disc(-.035f, -.02f, .045f, .036f, fresh, .026f);
-                    disc(.032f, .025f, .042f, .034f, fresh * 1.08f, .026f);
-                    disc(.005f, -.055f, .034f, .028f, fresh * .92f, .026f);
-                } else {
-                    // Deer / rabbit: tight pellet cluster
-                    float p = (sign.species == 3) ? .014f : .022f;
-                    constexpr float offs[6][2] = {
-                        {-.03f, -.02f}, {.025f, -.03f}, {0.f, .01f},
-                        {-.025f, .035f}, {.035f, .02f}, {.01f, -.05f}
+                    // Boar: 4 chunky dark sculpted lobes (3.6–4.8 cm tall)
+                    mound(-.034f, -.018f, .048f, .040f, .048f, fresh, .20f);
+                    mound(.030f,  .022f,  .044f, .038f, .044f, fresh * 1.08f, -.30f);
+                    mound(.006f,  -.054f, .038f, .032f, .040f, fresh * .92f, .40f);
+                    mound(-.024f, .042f,  .034f, .030f, .036f, fresh * .95f, -.15f);
+                } else if (sign.species == 3) {
+                    // Rabbit: 7 small spherical pellets (1.8–2.2 cm tall)
+                    constexpr float offs[7][3] = {
+                        {-.028f, -.018f, .021f}, {.024f, -.026f, .019f}, {0.f, .006f, .022f},
+                        {-.022f,  .028f, .018f}, {.030f,  .018f, .020f}, {.008f, -.042f, .019f},
+                        {-.004f,  .040f, .018f}
                     };
-                    for (int i = 0; i < 6; ++i)
-                        disc(offs[i][0] * (sign.species == 3 ? .65f : 1.f),
-                             offs[i][1] * (sign.species == 3 ? .65f : 1.f),
-                             p, p * 1.15f, fresh, .025f);
+                    for (int i = 0; i < 7; ++i) {
+                        float r = .014f + (i % 2) * .002f;
+                        mound(offs[i][0], offs[i][1], r, r * 1.08f, offs[i][2],
+                              fresh * (.92f + .04f * float(i % 3)), float(i) * .7f);
+                    }
+                } else {
+                    // Stag / Doe: 7 rounded oval pellets (2.2–3.0 cm tall)
+                    const float spMul = (sign.species == 0) ? 1.08f : .95f;
+                    constexpr float offs[7][4] = {
+                        {-.034f, -.022f, .028f,  .35f}, {.028f, -.032f, .025f, -.45f},
+                        { .002f,  .008f, .028f,  .15f}, {-.028f,  .036f, .024f, -.25f},
+                        { .038f,  .022f, .026f,  .55f}, { .010f, -.054f, .023f, -.60f},
+                        {-.006f,  .052f, .023f,  .40f}
+                    };
+                    for (int i = 0; i < 7; ++i) {
+                        float rx = .018f * spMul;
+                        float rz = .024f * spMul;
+                        float h  = std::clamp(offs[i][2] * spMul, .022f, .030f);
+                        mound(offs[i][0] * spMul, offs[i][1] * spMul, rx, rz, h,
+                              fresh * (.92f + .04f * float(i % 3)), offs[i][3]);
+                    }
                 }
                 break;
             }
@@ -730,16 +795,16 @@ void drawSign(iron::MeshRenderer& renderer, const iron::MeshFrame& frame, const 
                 Vec3 paleWood{.62f, .51f, .33f};
                 Vec3 bark{.26f, .19f, .11f};
                 // Snapped pale interior branch + angled splinter
-                strip(-.14f, -.04f, .04f, .02f, .014f, bark, .027f);
-                strip(.03f, .015f, .16f, -.07f, .012f, paleWood, .028f);
-                strip(-.04f, .08f, .07f, .12f, .009f, paleWood * .90f, .027f);
+                strip(-.14f, -.04f, .04f, .02f, .015f, bark, .042f);
+                strip(.03f, .015f, .16f, -.07f, .013f, paleWood, .044f);
+                strip(-.04f, .08f, .07f, .12f, .010f, paleWood * .90f, .042f);
                 break;
             }
             case SignKind::Bed: {
                 float sc = std::clamp(sign.scale, .35f, 1.4f);
                 // Flattened oval grass/straw bedding mat
-                disc(0.f, 0.f, .34f * sc, .48f * sc, {.35f, .33f, .19f}, .018f);
-                disc(.02f, .02f, .22f * sc, .32f * sc, {.25f, .24f, .15f}, .020f);
+                disc(0.f, 0.f, .34f * sc, .48f * sc, {.35f, .33f, .19f}, .028f);
+                disc(.02f, .02f, .22f * sc, .32f * sc, {.25f, .24f, .15f}, .031f);
                 break;
             }
             case SignKind::Footprint:
@@ -755,18 +820,20 @@ void drawSign(iron::MeshRenderer& renderer, const iron::MeshFrame& frame, const 
                         disc(toeX[t] * sc, (toeZ[t] - .030f) * sc, .007f * sc, .012f * sc, soil * .85f);
                     }
                 } else if (sign.species == 4) {
-                    // Red Fox: narrow oval 4-toe canine pawprint (triangular metacarpal pad + 4 arched toes)
-                    disc(0.f, .020f * sc, .020f * sc, .016f * sc, soil);
-                    disc(-.010f * sc, -.024f * sc, .009f * sc, .014f * sc, soil);
-                    disc(.010f * sc, -.024f * sc, .009f * sc, .014f * sc, soil);
-                    disc(-.023f * sc, -.004f * sc, .008f * sc, .012f * sc, soil);
-                    disc(.023f * sc, -.004f * sc, .008f * sc, .012f * sc, soil);
+                    // Red Fox: narrow oval 4-toe canine pawprint (+18% scale for grass legibility)
+                    float fsc = sc * 1.18f;
+                    disc(0.f, .020f * fsc, .020f * fsc, .016f * fsc, soil);
+                    disc(-.010f * fsc, -.024f * fsc, .009f * fsc, .014f * fsc, soil);
+                    disc(.010f * fsc, -.024f * fsc, .009f * fsc, .014f * fsc, soil);
+                    disc(-.023f * fsc, -.004f * fsc, .008f * fsc, .012f * fsc, soil);
+                    disc(.023f * fsc, -.004f * fsc, .008f * fsc, .012f * fsc, soil);
                 } else if (sign.species == 3) {
-                    // Rabbit Y-shaped bounding track: longer hind prints forward (-Z), smaller front staggered rear (+Z)
+                    // Rabbit Y-shaped bounding track (+18% scale for grass legibility)
+                    constexpr float rsc = 1.18f;
                     for (float side : {-1.f, 1.f})
-                        disc(side * .055f, -.065f, .024f, .054f, soil);
-                    disc(-.018f, .045f, .018f, .025f, soil);
-                    disc(.018f, .105f, .018f, .025f, soil);
+                        disc(side * .055f * rsc, -.065f * rsc, .024f * rsc, .054f * rsc, soil);
+                    disc(-.018f * rsc, .045f * rsc, .018f * rsc, .025f * rsc, soil);
+                    disc(.018f * rsc, .105f * rsc, .018f * rsc, .025f * rsc, soil);
                 } else if (sign.species == 2) {
                     // Boar: wider splayed cloven hooves + distinct outer dewclaws behind (+Z)
                     for (float side : {-1.f, 1.f}) {
@@ -774,8 +841,8 @@ void drawSign(iron::MeshRenderer& renderer, const iron::MeshFrame& frame, const 
                         disc(side * .062f * sc, .062f * sc, .016f * sc, .018f * sc, soil);
                     }
                 } else {
-                    // Stag / Doe: pointed cloven deer hooves facing -Z (+ faint dewclaws for stag / running)
-                    float sz = (sign.species == 0 ? 1.08f : .92f) * sc;
+                    // Stag / Doe: pointed cloven deer hooves facing -Z (+18% boost on smaller Doe prints)
+                    float sz = (sign.species == 0 ? 1.12f : 1.09f) * sc;
                     for (float side : {-1.f, 1.f}) {
                         disc(side * .028f * sz, .008f, .023f * sz, .064f * sz, soil);
                         disc(side * .016f * sz, -.052f * sz, .013f * sz, .026f * sz, soil);
@@ -788,9 +855,13 @@ void drawSign(iron::MeshRenderer& renderer, const iron::MeshFrame& frame, const 
         }
     }
     if (!m.empty()) {
+        glEnable(GL_POLYGON_OFFSET_FILL);
+        glPolygonOffset(-2.f, -4.f);
         auto mesh = renderer.upload(m);
         renderer.draw(mesh, frame);
         renderer.release(mesh);
+        glPolygonOffset(0.f, 0.f);
+        glDisable(GL_POLYGON_OFFSET_FILL);
     }
 }
 } // namespace reserve

@@ -55,10 +55,11 @@ private:
     std::unique_ptr<ActorArt> lightningLifter_;
     std::unique_ptr<ActorArt> lightningSafety_;
 
-    // Safety fire-ready red accents & crisp high-contrast front sight bead
+    // Safety fire-ready red accents & crisp high-contrast front sight beads
     iron::MeshRenderer::GpuMesh boltSafetyDot_{};
     iron::MeshRenderer::GpuMesh crossBoltRedRing_{};
     iron::MeshRenderer::GpuMesh sightBead_{};
+    iron::MeshRenderer::GpuMesh shotgunBead_{};
 
     // Detailed procedural 1:1 ammo meshes per AmmoType (9 loads): [0]=spent, [1]=live
     std::array<std::array<iron::MeshRenderer::GpuMesh, 2>, static_cast<std::size_t>(AmmoType::Count)> ammoMeshes_{};

@@ -362,8 +362,13 @@ WeaponArt::WeaponArt(iron::MeshRenderer& renderer) : renderer_(renderer) {
     }
     {
         iron::WorldMesh beadMesh;
-        appendSphere(beadMesh, {0, 0, 0}, 0.0014f, 4, 8, kSightBead);
+        appendSphere(beadMesh, {0, 0, 0}, 0.0015f, 6, 12, kSightBead);
         sightBead_ = renderer_.upload(beadMesh);
+    }
+    {
+        iron::WorldMesh sgBeadMesh;
+        appendSphere(sgBeadMesh, {0, 0, 0}, 0.00185f, 6, 12, kSightBead);
+        shotgunBead_ = renderer_.upload(sgBeadMesh);
     }
     crossBoltRedRing_ = renderer_.upload(buildCrossBoltRedRing());
 
@@ -382,6 +387,7 @@ WeaponArt::WeaponArt(iron::MeshRenderer& renderer) : renderer_(renderer) {
 WeaponArt::~WeaponArt() {
     renderer_.release(boltSafetyDot_);
     renderer_.release(sightBead_);
+    renderer_.release(shotgunBead_);
     renderer_.release(crossBoltRedRing_);
     for (auto& pair : ammoMeshes_) {
         renderer_.release(pair[0]);
@@ -686,11 +692,12 @@ void WeaponArt::drawPumpParts(iron::MeshFrame frame, const avp::Matrix& weaponWo
         }
     }
 
-    // 6. High-contrast shotgun front bead centered on aligned sightline (+0.0002, +0.0954, -0.6600)
+    // 6. High-contrast shotgun brass bead centered on aligned sightline (+0.0002, +0.0954, -0.6600),
+    //    seated cleanly atop the Y=0.09375 m pedestal with zero grazing overlap on side walls.
     {
         auto bf = frame;
         bf.pose = avp::multiply(weaponWorld, translate({0.0002f, 0.0954f, -0.6600f}));
-        renderer_.draw(sightBead_, bf);
+        renderer_.draw(shotgunBead_, bf);
     }
 }
 

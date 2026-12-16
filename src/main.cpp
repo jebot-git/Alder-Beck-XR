@@ -585,7 +585,9 @@ struct Outing {
         // Physical room walking is resolved against trees, boulders, deep water, steep
         // slopes and drops; any blocked remainder is pushed back onto the body anchor.
         if(roomMotion){
-            Vec3 resolved=vhunt::resolveMove(lastRoomPosition,tracking.eye,true,dt,&slopeSlideCarry);
+            // Passive HMD room-motion resolves wall/rock/slope boundaries without triggering
+            // or double-integrating hill slide (which runs once per tick in the 90 Hz step).
+            Vec3 resolved=vhunt::resolveMove(lastRoomPosition,tracking.eye,true,0.f,nullptr);
             float pushX=resolved.x-tracking.eye.x, pushZ=resolved.z-tracking.eye.z;
             if(std::abs(pushX)>1e-5f||std::abs(pushZ)>1e-5f){
                 player.x+=pushX;

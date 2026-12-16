@@ -1153,9 +1153,9 @@ void testTerrainSlideUnstuckAndFovTracking() {
         sim.autoWeather = false;
         Vec3 p = ground(0.f, 0.f);
         sim.trackedAnimalId = 777u;
-        sim.marks.push_back({p, 0.f, 280.f, 0, false, 0.f, BloodKind::LightFlesh, SignKind::Footprint, true, 1.f, 777u});
-        // Untracked footprint at 160s (> 155s) should expire; tracked footprint at 280s (< 465s) must survive
-        sim.marks.push_back({p, 0.f, 160.f, 0, false, 0.f, BloodKind::LightFlesh, SignKind::Footprint, false, 1.f, 888u});
+        sim.marks.push_back({p, 0.f, markLifetime(SignKind::Footprint, false) + 120.f, 0, false, 0.f, BloodKind::LightFlesh, SignKind::Footprint, true, 1.f, 777u});
+        // Untracked footprint past base lifetime should expire; tracked footprint past base lifetime must survive 4x protection
+        sim.marks.push_back({p, 0.f, markLifetime(SignKind::Footprint, false) + 15.f, 0, false, 0.f, BloodKind::LightFlesh, SignKind::Footprint, false, 1.f, 888u});
         // Flood with 2200 fresh marks from other animals across all species
         for (int i = 0; i < 2200; ++i) {
             sim.marks.push_back({p, 0.f, 1.f, i % 4, false, 0.f, BloodKind::LightFlesh, SignKind::Footprint, false, 1.f, 900u + std::uint32_t(i % 50)});
@@ -1228,8 +1228,8 @@ void testSleepStabilityWoundedTrailsAndEmigration() {
         stag.id = 555u;
         stag.woundedByPlayer = true;
         Vec3 p = ground(0.f, 0.f);
-        sim.marks.push_back({p, 0.f, 290.f, 0, false, 0.f, BloodKind::LightFlesh, SignKind::Footprint, false, 1.f, 555u});
-        sim.marks.push_back({p, 0.f, 165.f, 0, false, 0.f, BloodKind::LightFlesh, SignKind::Footprint, false, 1.f, 666u});
+        sim.marks.push_back({p, 0.f, markLifetime(SignKind::Footprint, false) + 120.f, 0, false, 0.f, BloodKind::LightFlesh, SignKind::Footprint, false, 1.f, 555u});
+        sim.marks.push_back({p, 0.f, markLifetime(SignKind::Footprint, false) + 15.f, 0, false, 0.f, BloodKind::LightFlesh, SignKind::Footprint, false, 1.f, 666u});
         for (int i = 0; i < 2200; ++i) {
             sim.marks.push_back({p, 0.f, 1.f, i % 4, false, 0.f, BloodKind::LightFlesh, SignKind::Footprint, false, 1.f, 900u + std::uint32_t(i % 40)});
         }
@@ -2523,10 +2523,269 @@ void testPredatorsFoxAndBear() {
                 "Post-completion Bear quest failed to rotate organically with adverse non-Bear high-reward quests");
     }
 }
+
+void testTrackPersistenceBloodAndGrace() {
+    // 1. Immediate hit-site blood on DarkVisceral (gut/liver) AND LightFlesh hits
+    auto hitCheck = [](Vec3 localOffset, BloodKind expectedBlood) {
+        auto sim = single(0, ground(0.f, -25.f));
+        sim.autoTime = false;
+        sim.autoWeather = false;
+        sim.marks.clear();
+        auto& stag = sim.animals[0];
+        stag.yaw = iron::pi * .5f; // broadside facing -X so +X/+Z maps cleanly
+        stag.state = Idle;
+        stag.pause = 30.f;
+        // Aim from +Z (side of stag) into desired anatomical local offset
+        Vec3 c = stag.p + localOffset;
+        Vec3 muzzle = {c.x, c.y, c.z + 18.f};
+        Vec3 dir = c - muzzle;
+        sim.fireBallistic(muzzle, dir, AmmoType::Rifle3030, 0);
+        for (int i = 0; i < 6; ++i) {
+            sim.tick(0.02f, distantObserver, 0.f, Stance::Standing);
+            if (stag.woundedByPlayer) break;
+        }
+        require(stag.woundedByPlayer, "Test shot failed to hit stag");
+        bool sawImpactBlood = false;
+        for (const auto& m : sim.marks) {
+            if (m.animalId == stag.id && (m.blood || m.kind == SignKind::Blood)) {
+                sawImpactBlood = true;
+                if (expectedBlood != BloodKind::LightFlesh) {
+                    require(m.bloodKind == expectedBlood || m.bloodKind == BloodKind::HeavyArterial ||
+                            m.bloodKind == BloodKind::FrothyLung,
+                            "Unexpected blood kind on impact mark");
+                }
+            }
+        }
+        require(sawImpactBlood, "Non-instant-kill hit failed to drop immediate hit-site blood mark");
+    };
+    // Gut/visceral rear torso offset (+X in world when yaw=pi/2 corresponds to +Z rear in local)
+    hitCheck({0.34f, 0.80f, 0.f}, BloodKind::DarkVisceral);
+    // Peripheral hindquarter flesh offset
+    hitCheck({0.64f, 0.72f, 0.f}, BloodKind::LightFlesh);
+
+    // 2. Stalked (trackedAnimalId) & wounded prey leave a substantially denser trail on dry upland than untracked healthy prey
+    {
+        auto runDryWalk = [](bool tracked, bool wounded) {
+            auto sim = single(1, ground(-260.f, -200.f));
+            sim.autoTime = false;
+            sim.autoWeather = false;
+            sim.weather.elapsed = 0.f;
+            sim.weather.advance(0.f, 12.f);
+            sim.marks.clear();
+            auto& doe = sim.animals[0];
+            doe.p = ground(-260.f, -200.f);
+            doe.state = wounded ? Run : Walk;
+            doe.intent = Feed;
+            doe.hunger = 0.f;
+            doe.thirst = 0.f;
+            if (tracked) sim.trackedAnimalId = doe.id;
+            if (wounded) {
+                doe.woundedByPlayer = true;
+                doe.bleed = 0.016f;
+                doe.bloodKind = BloodKind::DarkVisceral;
+                doe.fear = 20.f;
+                doe.threat = ground(-260.f, -240.f);
+            }
+            doe.route = {ground(-260.f, -145.f)};
+            for (int i = 0; i < 500 && !doe.route.empty(); ++i) {
+                sim.tick(step, distantObserver, 0.f, Stance::Standing);
+            }
+            int prints = 0, bloods = 0;
+            float maxFootGap = 0.f;
+            Vec3 prevFoot{};
+            bool hasPrevFoot = false;
+            for (const auto& m : sim.marks) {
+                if (m.kind == SignKind::Footprint && !m.blood) {
+                    ++prints;
+                    if (hasPrevFoot) maxFootGap = std::max(maxFootGap, planar(prevFoot, m.p));
+                    prevFoot = m.p;
+                    hasPrevFoot = true;
+                }
+                if (m.blood || m.kind == SignKind::Blood) ++bloods;
+            }
+            return std::tuple<int, int, float>{prints, bloods, maxFootGap};
+        };
+        auto [untrackedPrints, untrackedBlood, untrackedGap] = runDryWalk(false, false);
+        auto [trackedPrints, trackedBlood, trackedGap] = runDryWalk(true, false);
+        auto [woundedPrints, woundedBlood, woundedGap] = runDryWalk(false, true);
+        (void)untrackedBlood;
+        (void)trackedBlood;
+        (void)untrackedGap;
+        (void)trackedGap;
+        require(trackedPrints > untrackedPrints + 3,
+                "Actively tracked prey failed to leave denser dry-upland footprints than untracked prey");
+        // Wounded fleeing prey over 55m dry upland must be reliably trackable yet organically intermittent
+        // (clusters + bare gaps >= 4m, NOT an unbroken every-meter rail or continuous blood carpet).
+        require(woundedPrints > untrackedPrints + 4 && woundedPrints < 45 && woundedGap >= 4.0f,
+                "Wounded fleeing prey trail was either too sparse or an unbroken continuous rail");
+        require(woundedBlood >= 2 && woundedBlood <= 12,
+                "Wounded fleeing prey blood trail spacing out of organic range");
+    }
+
+    // 3. Protected trails survive 5+ min (320s) of heavy rain AND survive inspecting a stray animal's track (180s grace)
+    {
+        auto sim = single(0, ground(-45.f, -45.f));
+        sim.autoTime = false;
+        sim.autoWeather = false;
+        sim.weather.elapsed = 162.f; // heavy rain squall
+        sim.weather.advance(0.f, 12.f);
+        sim.marks.clear();
+        auto& stag = sim.animals[0];
+        stag.id = 700u;
+        stag.woundedByPlayer = true;
+        stag.pause = 400.f;
+
+        Vec3 p = ground(0.f, -1.5f);
+        Vec3 eye = ground(0.f, 0.f) + Vec3{0.f, 1.6f, 0.f};
+        // Tracked healthy stag (id=701) + wounded stag (id=700) + stray rabbit (id=702)
+        sim.trackedAnimalId = 701u;
+        sim.marks.push_back({p, 0.f, 0.f, 0, false, 0.f, BloodKind::LightFlesh, SignKind::Footprint, true, 1.f, 701u});
+        sim.marks.push_back({p, 0.f, 0.f, 0, true,  0.f, BloodKind::DarkVisceral, SignKind::Blood, false, 1.f, 700u});
+        sim.marks.push_back({p, 0.f, 0.f, 0, false, 0.f, BloodKind::LightFlesh, SignKind::Footprint, false, 1.f, 700u});
+
+        // Simulate 320s (> 5 min) of heavy rain!
+        for (int i = 0; i < 640; ++i) {
+            sim.tick(0.5f, distantObserver, 0.f, Stance::Standing);
+        }
+        bool trackedFootAlive = false, woundedFootAlive = false, woundedBloodAlive = false;
+        for (const auto& m : sim.marks) {
+            if (m.animalId == 701u && m.kind == SignKind::Footprint) trackedFootAlive = true;
+            if (m.animalId == 700u && m.kind == SignKind::Footprint) woundedFootAlive = true;
+            if (m.animalId == 700u && (m.blood || m.kind == SignKind::Blood)) woundedBloodAlive = true;
+        }
+        require(trackedFootAlive && woundedFootAlive && woundedBloodAlive,
+                "Protected tracked/wounded marks vanished before 5+ min of heavy rain");
+
+        // Now inspect a stray rabbit print (id=702) off to the East (+X) so it is unambiguously in gaze cone:
+        // trackedAnimalId switches to 702, while 701 MUST remain protected during the 180s recent-tracking grace!
+        Vec3 strayPos = ground(2.0f, 0.f);
+        sim.marks.push_back({strayPos, 0.f, 2.f, 3, false, 0.f, BloodKind::LightFlesh, SignKind::Footprint, false, 1.f, 702u});
+        require(sim.interact(eye, strayPos - eye) && sim.trackedAnimalId == 702u,
+                "Failed to inspect stray rabbit track");
+        require(sim.isProtectedTrackAnimal(702u) && sim.isProtectedTrackAnimal(701u) && sim.isProtectedTrackAnimal(700u),
+                "isProtectedTrackAnimal failed to protect current, recently-tracked grace, and wounded IDs");
+
+        // Tick 60s (< 180s grace) in heavy rain: 701's mark (now well past base 360s age+weathering!) MUST STILL survive!
+        for (int i = 0; i < 120; ++i) {
+            sim.tick(0.5f, distantObserver, 0.f, Stance::Standing);
+        }
+        bool graceSurvived = std::any_of(sim.marks.begin(), sim.marks.end(), [](const Mark& m) {
+            return m.animalId == 701u && m.kind == SignKind::Footprint;
+        });
+        require(graceSurvived, "Previously stalked trail was wiped when inspecting a stray track during 180s grace");
+    }
+
+    // 4. Residual blood spotting continues briefly after clotting finishes on a wounded animal
+    {
+        auto sim = single(0, ground(0.f, -10.f));
+        sim.autoTime = false;
+        sim.autoWeather = false;
+        sim.marks.clear();
+        auto& stag = sim.animals[0];
+        stag.woundedByPlayer = true;
+        stag.bleed = 0.002f;
+        stag.clot = 0.95f;
+        stag.vitality = 0.9f;
+        stag.trauma = 0.25f;
+        stag.bloodKind = BloodKind::LightFlesh;
+        stag.drip = 0.5f;
+        stag.pause = 40.f;
+        // Tick until bleed clots to 0, then continue ticking ~18s to verify 2-3 residual blood spots appear
+        bool clotted = false;
+        int marksAtClot = 0;
+        for (int i = 0; i < 240; ++i) {
+            sim.tick(step, distantObserver, 0.f, Stance::Standing);
+            if (!clotted && stag.bleed <= 0.001f) {
+                clotted = true;
+                require(stag.residualBloodTimer > 18.f, "Clotting did not arm ~22s residualBloodTimer");
+                for (const auto& m : sim.marks) if (m.blood || m.kind == SignKind::Blood) ++marksAtClot;
+            }
+        }
+        int marksAfter = 0;
+        for (const auto& m : sim.marks) if (m.blood || m.kind == SignKind::Blood) ++marksAfter;
+        require(clotted && marksAfter > marksAtClot && (marksAfter - marksAtClot) <= 5,
+                "Wounded animal failed to drop 1-5 sparse residual blood spots after clotting");
+    }
+
+    // 5. Bounded Alert exit: animal smelling a stationary upwind hunter in mid-suspicion band holds Alert <= 7.5s
+    //    and then actively slips away instead of staying frozen in Alert for 20s; cleared stimulus resumes grazing.
+    {
+        auto sim = single(0, ground(-10.f, -8.f));
+        sim.autoTime = false;
+        sim.autoWeather = false;
+        sim.hour = 1.f; // night so sight is minimal; pure downwind scent drives mid-band suspicion
+        auto& stag = sim.animals[0];
+        stag.pause = 40.f;
+        stag.hunger = 0.25f;
+        stag.thirst = 0.10f;
+        Vec3 startPos = stag.p;
+        Vec3 wind = sim.weather.wind;
+        Vec3 wDir = wind * (1.f / std::max(1e-4f, iron::length(wind)));
+        // Upwind observer at 85m -> steady downwind scent stimulus ~0.65..0.95 (mid-band Alert, below 1.36 Run)
+        Vec3 obs = stag.p - wDir * 85.f;
+        obs.y = vhunt::groundHeight(obs.x, obs.z) + 1.6f;
+        const float initObsDist = planar(stag.p, obs);
+
+        bool sawAlert = false;
+        bool exitedAlert = false;
+        float continuousAlertSec = 0.f;
+        float maxContinuousAlertSec = 0.f;
+        for (int i = 0; i < 200; ++i) { // 20.0 seconds
+            sim.tick(step, obs, 0.f, Stance::Standing);
+            if (stag.state == Alert) {
+                sawAlert = true;
+                continuousAlertSec += step;
+                maxContinuousAlertSec = std::max(maxContinuousAlertSec, continuousAlertSec);
+            } else {
+                if (sawAlert) exitedAlert = true;
+                continuousAlertSec = 0.f;
+            }
+        }
+        require(sawAlert, "Downwind stag failed to enter Alert from upwind hunter scent");
+        require(exitedAlert && maxContinuousAlertSec <= 7.6f,
+                "Stag remained frozen in stationary Alert past bounded ~7s scan window");
+        require(planar(stag.p, startPos) > 5.f && planar(stag.p, obs) > initObsDist + 3.f,
+                "Stag failed to calmly slip away from threat after bounded Alert expired");
+
+        // Cleared stimulus: grazing stag alerted briefly returns smoothly to Feed/Idle without ping-ponging
+        auto sim2 = single(0, ground(-10.f, -8.f));
+        sim2.autoTime = false;
+        sim2.autoWeather = false;
+        sim2.hour = 7.5f;
+        auto& s2 = sim2.animals[0];
+        s2.state = Feed;
+        s2.intent = Feed;
+        s2.hunger = 0.72f;
+        s2.pause = 25.f;
+        Vec3 briefObs = s2.p - wDir * 75.f;
+        briefObs.y = vhunt::groundHeight(briefObs.x, briefObs.z) + 1.6f;
+        for (int i = 0; i < 15 && s2.state != Alert; ++i) {
+            sim2.tick(step, briefObs, 0.f, Stance::Standing);
+        }
+        require(s2.state == Alert, "Grazing stag did not enter Alert from brief scent stimulus");
+        // Remove stimulus -> must leave Alert cleanly to Feed/Idle and NOT suspicion-ping-pong
+        // back into Alert even if a faint wind-sway whiff arrives during alertCooldown!
+        bool returnedCalm = false;
+        int suspicionReAlerts = 0;
+        for (int i = 0; i < 60; ++i) { // 6s
+            // After returning calm, tickle with a brief whiff at 95m during cooldown to verify no ping-pong
+            Vec3 testObs = (returnedCalm && i % 10 == 0) ? (s2.p - wDir * 95.f + Vec3{0.f, 1.6f, 0.f}) : distantObserver;
+            sim2.tick(step, testObs, 0.f, Stance::Standing);
+            if (!returnedCalm && (s2.state == Feed || s2.state == Idle)) {
+                returnedCalm = true;
+                require(s2.alertCooldown > 4.f, "Exiting suspicion Alert did not arm anti-ping-pong alertCooldown");
+            } else if (returnedCalm && s2.state == Alert && s2.alertHold > 0.f) {
+                ++suspicionReAlerts;
+            }
+        }
+        require(returnedCalm && suspicionReAlerts == 0,
+                "Stag failed to return calmly to grazing or ping-ponged back into suspicion Alert after stimulus cleared");
+    }
+}
 }
 int testSimulation() {
     try {
-        testNeeds();testBankTrip();testPerception();testInjury();testModelContact();testRegionalRanges();testDensityAndSpacing();testSeasonalGroups();testClotting();testWindAndWeather();testHearingAndHerd();testTreeOcclusion();testTerrainOcclusion();testBallisticsProfiles();testAnatomyOrgans();testStaticTimeAndWeather();testWeaponZeroing();testBrushFootstepsAndStartle();testStanceStealth();testWildlifeSignsAndInspection();testSaveLoadAndStats();testWaterWading();testAnimalCallsAndGameZones();testRealisticSensesAndRelocation();testNeedsMigrationAndWarmupTracks();testCreekAudioStartClearAndDoeTrails();testLandmarksAndSleepLifecycle();testTerrainSlideUnstuckAndFovTracking();testSleepStabilityWoundedTrailsAndEmigration();testBoarFlightAlarmSpamWeatherAndBlinds();testBushAudioIntermittentTrailsRangeAndEthics();testQuestAndAmmoBalance();testRiverCrossingAndSlowWading();testHuntingLureAI();testPredatorsFoxAndBear();
+        testNeeds();testBankTrip();testPerception();testInjury();testModelContact();testRegionalRanges();testDensityAndSpacing();testSeasonalGroups();testClotting();testWindAndWeather();testHearingAndHerd();testTreeOcclusion();testTerrainOcclusion();testBallisticsProfiles();testAnatomyOrgans();testStaticTimeAndWeather();testWeaponZeroing();testBrushFootstepsAndStartle();testStanceStealth();testWildlifeSignsAndInspection();testSaveLoadAndStats();testWaterWading();testAnimalCallsAndGameZones();testRealisticSensesAndRelocation();testNeedsMigrationAndWarmupTracks();testCreekAudioStartClearAndDoeTrails();testLandmarksAndSleepLifecycle();testTerrainSlideUnstuckAndFovTracking();testSleepStabilityWoundedTrailsAndEmigration();testBoarFlightAlarmSpamWeatherAndBlinds();testBushAudioIntermittentTrailsRangeAndEthics();testQuestAndAmmoBalance();testRiverCrossingAndSlowWading();testHuntingLureAI();testPredatorsFoxAndBear();testTrackPersistenceBloodAndGrace();
         std::cout<<"Wildlife ranges, perception, weathering, navigation, contact, ballistics, anatomy, stealth, sign, stats, save/load, wading, calls, ecology, predators and recovery checks passed.\n";
         return 0;
     } catch(const std::exception& e) {
